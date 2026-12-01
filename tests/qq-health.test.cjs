@@ -318,12 +318,12 @@ test('fatal close codes stop reconnecting, while invalid seq can reconnect with 
   assert.equal(sockets.length, count);
 });
 
-test('connection failures use capped exponential backoff and stop cancels scheduled retries', async t => {
+test('offline gateway lookups retry after at most eight seconds and stop cancels the timer', async t => {
   const { client, clock, sockets } = await setup(t, false);
   let attempts = 0;
   client.requestApi = async () => { attempts++; throw new Error('offline'); };
   await client.startPolling();
-  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+  for (const delay of [1000, 2000, 4000, 8000, 8000, 8000, 8000]) {
     assert.equal(client.connectionHealth.retryAt - clock.now, delay);
     clock.tick(delay); await flush();
   }
@@ -333,6 +333,32 @@ test('connection failures use capped exponential backoff and stop cancels schedu
   assert.equal(attempts, 8);
   assert.equal(sockets.length, 0);
   assert.equal(client.connectionHealth.state, 'offline');
+});
+
+test('stalled gateway lookup aborts at ten seconds and the next attempt resumes the saved session', async t => {
+  const { client, clock, sockets, online, hello, receive } = await setup(t);
+  await online();
+  const lookup = client.requestApi;
+  let signal;
+  client.requestApi = (_, init) => new Promise((_, reject) => {
+    signal = init.signal;
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  sockets[0].emit('close', { code: 1006 });
+  clock.tick(1000); await flush();
+  clock.tick(9999);
+  assert.equal(signal.aborted, false);
+  clock.tick(1); await flush();
+  assert.equal(signal.aborted, true);
+  assert.match(client.connectionHealth.detail, /连接准备超时/);
+  assert.equal(client.connectionHealth.retryAt - clock.now, 2000);
+  client.requestApi = lookup;
+  clock.tick(2000); await flush(); await hello();
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].sent[0].op, 6);
+  assert.equal(sockets[1].sent[0].d.seq, 1);
+  await receive({ op: 0, s: 2, t: 'RESUMED', d: '' });
+  assert.equal(client.connectionHealth.state, 'online');
 });
 
 test('READY and RESUMED do not reset flapping backoff; only an online ACK does', async t => {

@@ -17,10 +17,12 @@ const ACCESS_TOKEN_URL = `${API_BASE_URL}/app/getAppAccessToken`;
 const GROUP_AND_C2C_EVENT = 1 << 25;
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+const MAX_NETWORK_RECONNECT_DELAY_MS = 8_000;
 const MD5_10M_BYTES = 10_002_432;
 const C2C_PASSIVE_REPLY_WINDOW_SECONDS = 60 * 60;
 const C2C_MAX_PASSIVE_REPLIES = 4;
 const FILE_REQUEST_TIMEOUT_MS = 30_000;
+const GATEWAY_LOOKUP_TIMEOUT_MS = 10_000;
 const GATEWAY_CONNECT_TIMEOUT_MS = 30_000;
 const GATEWAY_DISPATCH_TIMEOUT_MS = 30_000;
 const GATEWAY_MAX_QUEUED_EVENTS = 256;
@@ -284,7 +286,7 @@ export class QqBotClient extends vscode.Disposable {
     const generation = ++this.gatewayGeneration;
     const controller = new AbortController();
     this.connectController = controller;
-    const deadline = this.after(GATEWAY_CONNECT_TIMEOUT_MS, () => controller.abort());
+    const deadline = this.after(GATEWAY_LOOKUP_TIMEOUT_MS, () => controller.abort());
     this.setHealth(this._connectionHealth.state === 'reconnecting' ? 'reconnecting' : 'connecting', '正在连接 QQ Gateway…');
     try {
       const gateway = await this.requestApi<GatewayResponse>('/gateway', { signal: controller.signal });
@@ -324,7 +326,12 @@ export class QqBotClient extends vscode.Disposable {
       if (error instanceof QqBotError && !error.retryable) {
         this.shouldRun = false;
         this.setHealth('error', 'QQ Gateway 拒绝连接，请检查机器人凭据与权限后重新连接');
-      } else this.scheduleReconnect(controller.signal.aborted ? 'QQ Gateway 连接超时' : 'QQ Gateway 连接失败');
+      } else {
+        const detail = controller.signal.aborted ? 'QQ Gateway 连接准备超时' : 'QQ Gateway 连接失败';
+        const delay = error instanceof QqBotError ? this.reconnectDelay
+          : Math.min(this.reconnectDelay, MAX_NETWORK_RECONNECT_DELAY_MS);
+        this.scheduleReconnect(detail, delay);
+      }
     } finally {
       this.cancelTimer(deadline);
       if (generation === this.gatewayGeneration) {
@@ -1410,14 +1417,13 @@ export class QqBotClient extends vscode.Disposable {
     this.scheduleReconnect(`QQ 连接中断（${code || '网络异常'}）`);
   }
 
-  private scheduleReconnect(detail = 'QQ 连接中断'): void {
+  private scheduleReconnect(detail = 'QQ 连接中断', delay = this.reconnectDelay): void {
     if (!this.shouldRun || this.disposed || this.reconnectTimer || this.activeGateway) return;
     if (this.pendingDispatchWork) {
       this.setHealth('reconnecting', `${detail}；等待未完成消息处理结束后重连…`);
       return;
     }
-    const delay = this.reconnectDelay;
-    this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    this.reconnectDelay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS);
     this.setHealth('reconnecting', `${detail}，${delay / 1000} 秒后重连…`, this.now() + delay);
     this.reconnectTimer = this.after(delay, () => {
       this.reconnectTimer = undefined;
