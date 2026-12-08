@@ -75,6 +75,11 @@ jobs:
       - name: Generate release notes
         run: |
           VERSION="${{ steps.version.outputs.version }}"
+          NOTES="docs/releases/v${VERSION}.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" RELEASE_NOTES.md
+            exit 0
+          fi
           PREV_TAG="$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v "^v${VERSION}$" | head -1 || true)"
           {
             echo "## Changes in v${VERSION}"

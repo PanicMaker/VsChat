@@ -71,6 +71,11 @@ interface GatewayResponse {
   url: string;
 }
 
+interface QqCredentials {
+  appId: string;
+  appSecret: string;
+}
+
 interface GatewayPayload {
   id?: string;
   op: number;
@@ -158,6 +163,9 @@ export class QqBotClient extends vscode.Disposable {
   private accessToken = '';
   private accessTokenExpiresAt = 0;
   private accessTokenCredentialKey = '';
+  private cachedCredentials?: QqCredentials;
+  private credentialRevision = 0;
+  private readonly credentialChanges?: vscode.Disposable;
   private socket: InstanceType<typeof WebSocket> | null = null;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private reconnectDelay = 1_000;
@@ -203,6 +211,9 @@ export class QqBotClient extends vscode.Disposable {
     private db: ChatDB
   ) {
     super(() => this.dispose());
+    this.credentialChanges = context.secrets?.onDidChange?.(({ key }) => {
+      if (key === QQ_APP_ID_SECRET || key === QQ_APP_SECRET_SECRET) this.invalidateCredentials();
+    });
   }
 
   get connected(): boolean {
@@ -286,9 +297,20 @@ export class QqBotClient extends vscode.Disposable {
     const generation = ++this.gatewayGeneration;
     const controller = new AbortController();
     this.connectController = controller;
-    const deadline = this.after(GATEWAY_LOOKUP_TIMEOUT_MS, () => controller.abort());
+    let deadline: NodeJS.Timeout | undefined;
+    const startedAt = this.now();
+    let credentialsReadMs: number | undefined;
     this.setHealth(this._connectionHealth.state === 'reconnecting' ? 'reconnecting' : 'connecting', '正在连接 QQ Gateway…');
     try {
+      // SecretStorage can wait on the VS Code client over Remote SSH.
+      // Give the network its full budget after credentials are available.
+      await this.getCredentials();
+      if (controller.signal.aborted || generation !== this.gatewayGeneration) return;
+      credentialsReadMs = this.now() - startedAt;
+      if (credentialsReadMs >= GATEWAY_LOOKUP_TIMEOUT_MS) {
+        log.warn('[QQ Gateway] credential lookup was slow', { durationMs: credentialsReadMs });
+      }
+      deadline = this.after(GATEWAY_LOOKUP_TIMEOUT_MS, () => controller.abort());
       const gateway = await this.requestApi<GatewayResponse>('/gateway', { signal: controller.signal });
       if (!this.shouldRun || this.disposed || generation !== this.gatewayGeneration) return;
       if (controller.signal.aborted) throw new Error('QQ Gateway 连接超时');
@@ -322,7 +344,9 @@ export class QqBotClient extends vscode.Disposable {
       });
     } catch (error) {
       if (!this.shouldRun || this.disposed || generation !== this.gatewayGeneration) return;
-      log.error('[QQ Gateway] connection attempt failed', log.formatError(error));
+      log.error('[QQ Gateway] connection attempt failed', {
+        durationMs: this.now() - startedAt, credentialsReadMs, lookupTimedOut: controller.signal.aborted,
+      }, log.formatError(error));
       if (error instanceof QqBotError && !error.retryable) {
         this.shouldRun = false;
         this.setHealth('error', 'QQ Gateway 拒绝连接，请检查机器人凭据与权限后重新连接');
@@ -333,7 +357,7 @@ export class QqBotClient extends vscode.Disposable {
         this.scheduleReconnect(detail, delay);
       }
     } finally {
-      this.cancelTimer(deadline);
+      if (deadline) this.cancelTimer(deadline);
       if (generation === this.gatewayGeneration) {
         this.connecting = false;
         this.connectController = undefined;
@@ -511,6 +535,7 @@ export class QqBotClient extends vscode.Disposable {
       if (connection.readyTimer) this.cancelTimer(connection.readyTimer);
       connection.readyTimer = undefined;
       this._connected = true;
+      log.info('[QQ Gateway] session online', { event: payload.t });
       this.setHealth('online', payload.t === 'READY' ? 'QQ Bot 已连接' : 'QQ Bot 连接已恢复');
       this._onLoginSuccess.fire();
     }
@@ -679,7 +704,7 @@ export class QqBotClient extends vscode.Disposable {
     return Object.freeze({ channel: 'qq', accountId, peerId });
   }
 
-  private credentialKey(credentials: { appId: string; appSecret: string }): string {
+  private credentialKey(credentials: QqCredentials): string {
     return crypto.createHash('sha256').update(JSON.stringify([credentials.appId, credentials.appSecret])).digest('hex');
   }
 
@@ -999,8 +1024,12 @@ export class QqBotClient extends vscode.Disposable {
     this.accessTokenExpiresAt = 0;
     this.accessTokenCredentialKey = '';
     await this.clearSession();
-    await this.context.secrets.delete(QQ_APP_ID_SECRET);
-    await this.context.secrets.delete(QQ_APP_SECRET_SECRET);
+    try {
+      await this.context.secrets.delete(QQ_APP_ID_SECRET);
+      await this.context.secrets.delete(QQ_APP_SECRET_SECRET);
+    } finally {
+      this.invalidateCredentials();
+    }
     this.emitStatus('QQ Bot 已断开，凭据已清除');
   }
 
@@ -1111,6 +1140,7 @@ export class QqBotClient extends vscode.Disposable {
   private async getAccessToken(force = false, signal?: AbortSignal | null, target?: SendTarget): Promise<string> {
     await this.assertTargetAccount(target);
     const credentials = await this.getCredentials();
+    signal?.throwIfAborted();
     const credentialKey = this.credentialKey(credentials);
     if (target && (credentials.appId !== target.accountId || (target.sessionKey && target.sessionKey !== credentialKey))) {
       throw new FileSendError('QQ Bot 凭据已变化，请重新选择收件人');
@@ -1171,7 +1201,7 @@ export class QqBotClient extends vscode.Disposable {
     return this.accessToken;
   }
 
-  private async getCredentials(): Promise<{ appId: string; appSecret: string }> {
+  private async getCredentials(): Promise<QqCredentials> {
     const credentials = await this.readCredentials();
     if (!credentials) {
       throw new Error('尚未配置 QQ Bot。请先执行 “VsChat: Configure QQ Bot”');
@@ -1179,10 +1209,27 @@ export class QqBotClient extends vscode.Disposable {
     return credentials;
   }
 
-  private async readCredentials(): Promise<{ appId: string; appSecret: string } | null> {
-    const appId = process.env.VSCHAT_QQ_APP_ID || await this.context.secrets.get(QQ_APP_ID_SECRET) || '';
-    const appSecret = process.env.VSCHAT_QQ_APP_SECRET || await this.context.secrets.get(QQ_APP_SECRET_SECRET) || '';
-    return appId && appSecret ? { appId, appSecret } : null;
+  private async readCredentials(): Promise<QqCredentials | null> {
+    while (!this.disposed) {
+      if (this.cachedCredentials) return this.cachedCredentials;
+      const revision = this.credentialRevision;
+      const [appId, appSecret] = await Promise.all([
+        process.env.VSCHAT_QQ_APP_ID || this.context.secrets.get(QQ_APP_ID_SECRET),
+        process.env.VSCHAT_QQ_APP_SECRET || this.context.secrets.get(QQ_APP_SECRET_SECRET),
+      ]);
+      if (this.disposed) return null;
+      if (revision !== this.credentialRevision) continue;
+      if (!appId || !appSecret) return null;
+      const credentials = { appId, appSecret };
+      if (this.credentialChanges) this.cachedCredentials = credentials;
+      return credentials;
+    }
+    return null;
+  }
+
+  private invalidateCredentials(): void {
+    this.credentialRevision++;
+    this.cachedCredentials = undefined;
   }
 
   private async getAppId(): Promise<string> {
@@ -1424,6 +1471,7 @@ export class QqBotClient extends vscode.Disposable {
       return;
     }
     this.reconnectDelay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS);
+    log.info('[QQ Gateway] retry scheduled', { detail, delayMs: delay });
     this.setHealth('reconnecting', `${detail}，${delay / 1000} 秒后重连…`, this.now() + delay);
     this.reconnectTimer = this.after(delay, () => {
       this.reconnectTimer = undefined;
@@ -1477,6 +1525,8 @@ export class QqBotClient extends vscode.Disposable {
     log.debug('[QQ] disposing client');
     this.stopPolling();
     this.disposed = true;
+    this.invalidateCredentials();
+    this.credentialChanges?.dispose();
     this._onConnectionHealth.dispose();
     this._onMessage.dispose();
     this._onStatus.dispose();

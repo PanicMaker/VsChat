@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ChatDB } = require('./runtime.cjs');
-const { QqBotClient } = require('../src/qq-bot-client.ts');
+const { MockAgent } = require('undici');
+const { ChatDB, vscode } = require('./runtime.cjs');
+const { QqBotClient, QQ_APP_ID_SECRET, QQ_APP_SECRET_SECRET } = require('../src/qq-bot-client.ts');
 
 const deferred = () => {
   let resolve, reject;
@@ -42,13 +43,13 @@ class Socket {
   emit(name, value = {}) { for (const callback of this.listeners.get(name) || []) callback(value); }
 }
 
-async function setup(t, autoStart = true) {
+async function setup(t, autoStart = true, secrets) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vschat-qq-health-'));
-  const context = { globalStorageUri: { fsPath: directory } }, db = new ChatDB(context, 'qq');
+  const context = { globalStorageUri: { fsPath: directory }, secrets }, db = new ChatDB(context, 'qq');
   await db.init();
   const client = new QqBotClient(context, db), clock = new Clock(), sockets = [], health = [];
   const credentials = { appId: 'bot', appSecret: 'secret' };
-  client.readCredentials = async () => credentials;
+  if (!secrets) client.readCredentials = async () => credentials;
   client.accessToken = 'test-token';
   client.accessTokenExpiresAt = Date.now() + 3_600_000;
   client.accessTokenCredentialKey = client.credentialKey(credentials);
@@ -143,6 +144,7 @@ test('stop cancels gateway lookup and a late result cannot create or replace a s
   let signal;
   client.requestApi = async (_, init) => { signal = init.signal; return first.promise; };
   const pending = client.startPolling();
+  await flush();
   client.stopPolling();
   assert.equal(signal.aborted, true);
   client.requestApi = async () => ({ url: 'wss://new.test.invalid' });
@@ -359,6 +361,64 @@ test('stalled gateway lookup aborts at ten seconds and the next attempt resumes 
   assert.equal(sockets[1].sent[0].d.seq, 1);
   await receive({ op: 0, s: 2, t: 'RESUMED', d: '' });
   assert.equal(client.connectionHealth.state, 'online');
+});
+
+test('slow SecretStorage reads leave a full HTTP deadline and reconnect reuses the loaded credentials', async t => {
+  const secretChanges = new vscode.EventEmitter(), pendingSecret = deferred();
+  let reads = 0;
+  const secrets = {
+    onDidChange: secretChanges.event,
+    get(key) {
+      reads++;
+      return key === QQ_APP_ID_SECRET ? Promise.resolve('bot') : pendingSecret.promise;
+    },
+  };
+  const { client, clock, sockets, receive, online, hello } = await setup(t, false, secrets);
+  const dispatcher = new MockAgent();
+  dispatcher.disableNetConnect();
+  t.after(() => dispatcher.close());
+  client.getProxyAgent = () => dispatcher;
+  client.requestApi = QqBotClient.prototype.requestApi;
+  client.accessToken = '';
+  const api = dispatcher.get('https://api.bot.qq.com');
+  api.intercept({ path: '/app/getAppAccessToken', method: 'POST' })
+    .reply(200, { access_token: 'fresh-token', expires_in: 7200 });
+  api.intercept({ path: '/gateway' }).reply(200, { url: 'wss://gateway.test.invalid' }).times(2);
+
+  const start = client.startPolling();
+  await flush();
+  assert.ok(reads > 0);
+  clock.tick(120_000);
+  pendingSecret.resolve('secret');
+  await start;
+  assert.equal(sockets.length, 1, 'the slow credential read must not cancel the gateway lookup');
+  await online();
+  assert.equal(sockets[0].sent[0].d.token, 'QQBot fresh-token');
+  await receive({ op: 7 });
+  clock.tick(1000);
+  await flush();
+  await hello();
+  assert.equal(sockets[1].sent[0].op, 6);
+  assert.equal(reads, 2, 'background recovery does not need another SecretStorage round trip');
+  dispatcher.assertNoPendingInterceptors();
+});
+
+test('credential changes discard cached and in-flight secrets', async t => {
+  const secretChanges = new vscode.EventEmitter(), oldSecret = deferred();
+  let storedSecret = 'secret';
+  const { client, credentials } = await setup(t, false, {
+    onDidChange: secretChanges.event,
+    get: async key => key === QQ_APP_ID_SECRET ? 'bot' : storedSecret,
+  });
+  assert.deepEqual(await client.getCredentials(), credentials);
+  storedSecret = oldSecret.promise;
+  await secretChanges.fire({ key: QQ_APP_SECRET_SECRET });
+  const waiting = client.getCredentials();
+  storedSecret = 'rotated-secret';
+  await secretChanges.fire({ key: QQ_APP_SECRET_SECRET });
+  oldSecret.resolve('stale-secret');
+  assert.equal((await waiting).appSecret, 'rotated-secret');
+  assert.equal((await client.getCredentials()).appSecret, 'rotated-secret');
 });
 
 test('READY and RESUMED do not reset flapping backoff; only an online ACK does', async t => {
