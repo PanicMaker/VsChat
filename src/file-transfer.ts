@@ -92,7 +92,8 @@ function validSize(value: unknown, limit = MAX_FILE_BYTES): value is number {
 }
 
 export function getFileDownloadSpec(part: ChatMessagePart, channelName: string): FileDownloadSpec | undefined {
-  if (part.type !== MsgType.File || (part.size !== undefined && !validSize(part.size))) return undefined;
+  const isQqVideo = part.type === MsgType.Video && channelName.toLowerCase() === 'qq';
+  if ((!isQqVideo && part.type !== MsgType.File) || (part.size !== undefined && !validSize(part.size))) return undefined;
   const spec: FileDownloadSpec = { url: '', ...(part.size !== undefined ? { expectedSize: part.size } : {}) };
   if (channelName.toLowerCase() === 'wechat') {
     if (!part.fileMedia || !decodeAesKey(part.fileMedia.aesKey)) return undefined;

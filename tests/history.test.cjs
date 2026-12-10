@@ -126,6 +126,10 @@ function webview({ state: initialState, channel = 'QQ', deferFileReads = false }
     focus() { this.focused = true; }
     scrollIntoView(options) { this.scrolledIntoView = options; }
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.events.close?.(); }
+    pause() {}
+    load() {}
     click() {
       if (!this.disabled) this.events.click?.({ target: this, stopPropagation() {}, preventDefault() {} });
     }
@@ -164,6 +168,7 @@ function webview({ state: initialState, channel = 'QQ', deferFileReads = false }
       }
     },
     crypto: require('node:crypto').webcrypto,
+    atob, Blob,
     URL,
     ResizeObserver: class {
       constructor(callback) { resizeObservers.push(callback); }
@@ -1173,6 +1178,34 @@ test('unsafe image and attachment schemes are inert and HTTP images require expl
   assert.equal(ui.outbound.at(-1).url, 'http://example.com/photo.png');
   ui.receive({ command: 'newMessage', message: { ...message(2), type: 2, imageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' } });
   assert.equal(descendants(rowFor(ui, 2)).filter(el => el.tagName === 'IMG').length, 0);
+});
+
+test('QQ video card previews on demand and saves in place without opening the CDN URL', () => {
+  const ui = webview(), generation = 'video-generation';
+  ui.receive({ command: 'syncMessages', generation, reset: true, messages: [{
+    ...message(1), type: 5,
+    parts: [{ type: 5, fileName: 'clip.mp4', fileAction: { canSave: true }, url: 'https://example.com/private' }],
+  }] });
+  const row = rowFor(ui, 1);
+  const play = descendants(row).find(el => el.className === 'attachment-play');
+  const save = descendants(row).find(el => el.className === 'attachment-save');
+  const dialog = ui.element('video-preview'), player = ui.element('video-preview-player');
+  assert.equal(ui.outbound.some(msg => msg.command === 'previewVideo'), false);
+  play.click();
+  const request = ui.outbound.at(-1);
+  assert.equal(request.command, 'previewVideo');
+  assert.equal(request.url, undefined);
+  assert.equal(dialog.open, true);
+  ui.receive({ command: 'videoPreview', requestId: 'stale', videoMimeType: 'video/webm', videoData: 'YWJj' });
+  assert.equal(player.src, undefined);
+  ui.receive({ command: 'videoPreview', requestId: request.requestId, videoMimeType: 'video/webm', videoData: 'YWJj' });
+  assert.match(player.src, /^blob:/);
+  ui.element('video-preview-close').click();
+  assert.equal(player.src, undefined);
+  assert.equal(dialog.open, false);
+  save.click();
+  assert.equal(ui.outbound.at(-1).command, 'saveAttachment');
+  assert.equal(ui.outbound.some(msg => msg.command === 'openExternal'), false);
 });
 
 test('Markdown links are host-mediated and malformed AST safely falls back to original plain text', () => {

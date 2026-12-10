@@ -144,6 +144,11 @@
   const pendingCopies = new Map();
   const attachmentStates = new Map();
   const pendingAttachments = new Map();
+  const videoPreviewDialog = document.getElementById('video-preview');
+  const videoPreviewStatus = document.getElementById('video-preview-status');
+  const videoPreviewPlayer = document.getElementById('video-preview-player');
+  let pendingVideoPreview;
+  let videoPreviewUrl;
   const pendingFileSelectionScopes = new Map();
 
   // Restore saved mode
@@ -326,6 +331,7 @@
   }
 
   function resetConversationView() {
+    closeVideoPreview();
     if (searchOpen) setSearchOpen(false);
     invalidateSearch('联系人已切换，请重新搜索当前联系人的历史。');
     if (dataOpen) setDataOpen(false);
@@ -813,7 +819,7 @@
 
   function renderAttachment(container, part, msg, partIndex, generation) {
     const scope = viewScope();
-    const url = part.type === 5 ? safeExternalUrl(part.url) : undefined;
+    const url = part.type === 5 && !part.fileAction ? safeExternalUrl(part.url) : undefined;
     const card = document.createElement(url ? 'button' : 'div');
     card.className = 'attachment-card';
     if (url) {
@@ -832,11 +838,25 @@
       detail.textContent = size;
       card.appendChild(detail);
     }
-    if (part.type === 4) {
+    if (part.type === 4 || (part.type === 5 && part.fileAction)) {
       const key = JSON.stringify([scope?.recipientId || '', generation, msg.id, partIndex]);
       card.dataset.attachmentKey = key;
       const available = part.fileAction?.canSave === true && typeof generation === 'string' && Number.isSafeInteger(msg.id);
       if (available) {
+        const attachment = { targetId: msg.id, partIndex, generation };
+        if (part.type === 5) {
+          const play = document.createElement('button');
+          play.type = 'button';
+          play.className = 'attachment-play';
+          play.textContent = '预览视频';
+          play.addEventListener('click', () => {
+            if (!matchesViewScope(scope || {})) return;
+            const currentGeneration = searchContextMessagesContains(card) ? contextGeneration : syncGeneration;
+            if (currentGeneration !== generation) return;
+            openVideoPreview(attachment, part.fileName, scope);
+          });
+          card.appendChild(play);
+        }
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'attachment-save';
@@ -848,7 +868,7 @@
           attachmentStates.set(key, { status: 'saving', requestId });
           pendingAttachments.set(requestId, { key, scope });
           updateAttachmentCards(key);
-          postScoped({ command: 'saveAttachment', requestId, targetId: msg.id, partIndex, generation }, scope);
+          postScoped({ command: 'saveAttachment', requestId, ...attachment }, scope);
         });
         card.appendChild(button);
         const cancel = document.createElement('button');
@@ -873,6 +893,62 @@
     }
     container.appendChild(card);
   }
+
+  function closeVideoPreview() {
+    if (pendingVideoPreview) {
+      postScoped({ command: 'cancelVideoPreview', requestId: pendingVideoPreview.requestId }, pendingVideoPreview.scope);
+      pendingVideoPreview = undefined;
+    }
+    if (videoPreviewUrl) {
+      videoPreviewPlayer.pause();
+      videoPreviewPlayer.removeAttribute('src');
+      videoPreviewPlayer.load();
+      URL.revokeObjectURL(videoPreviewUrl);
+      videoPreviewUrl = undefined;
+    }
+    if (videoPreviewDialog.open) videoPreviewDialog.close();
+  }
+
+  function openVideoPreview(attachment, name, scope) {
+    closeVideoPreview();
+    const requestId = crypto.randomUUID();
+    pendingVideoPreview = { requestId, scope };
+    document.getElementById('video-preview-name').textContent = name || '视频';
+    videoPreviewStatus.textContent = '正在下载并准备播放…';
+    videoPreviewPlayer.classList.add('hidden');
+    videoPreviewDialog.showModal();
+    postScoped({ command: 'previewVideo', requestId, ...attachment }, scope);
+  }
+
+  function receiveVideoPreview(message) {
+    if (!videoPreviewDialog.open || message.requestId !== pendingVideoPreview?.requestId || !matchesViewScope(message)) return;
+    pendingVideoPreview = undefined;
+    const { videoData, videoMimeType } = message;
+    try {
+      if (typeof videoData !== 'string' || videoData.length > 4 * Math.ceil(MAX_FILE_BYTES / 3)
+        || !['video/mp4', 'video/quicktime', 'video/webm'].includes(videoMimeType)) {
+        videoPreviewStatus.textContent = message.error || '视频预览失败，请重试或另存为。';
+        return;
+      }
+      const binary = atob(videoData);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      videoPreviewUrl = URL.createObjectURL(new Blob([bytes], { type: videoMimeType }));
+      videoPreviewStatus.textContent = '';
+      videoPreviewPlayer.src = videoPreviewUrl;
+      videoPreviewPlayer.classList.remove('hidden');
+    } catch {
+      videoPreviewStatus.textContent = '视频预览失败，请重试或另存为。';
+    }
+  }
+
+  document.getElementById('video-preview-close').addEventListener('click', closeVideoPreview);
+  videoPreviewDialog.addEventListener('close', () => { if (!videoPreviewDialog.open) closeVideoPreview(); });
+  videoPreviewPlayer.addEventListener('error', () => {
+    if (!videoPreviewDialog.open || !videoPreviewUrl) return;
+    videoPreviewPlayer.classList.add('hidden');
+    videoPreviewStatus.textContent = '当前环境无法播放此视频。可关闭预览，再另存原始文件。';
+  });
 
   function searchContextMessagesContains(target) {
     function contains(node) {
@@ -1078,6 +1154,7 @@
     const follow = !restoredOnlyUpdate && !dataOpen
       && (savedPosition ? savedPosition.follow : changedGeneration || allMessages.length === 0 || isNearBottom()) && !document.hidden;
     if (changedGeneration) {
+      closeVideoPreview();
       invalidateDataPreviews('聊天记录已变化，请重新预览后再确认。');
       if (activeSearch || completedSearch || pendingContext || contextGeneration) {
         invalidateSearch('聊天记录已变化，请重新搜索或重新打开引用。');
@@ -2483,6 +2560,10 @@
 
       case 'attachmentStatus':
         receiveAttachmentStatus(message);
+        break;
+
+      case 'videoPreview':
+        receiveVideoPreview(message);
         break;
 
       case 'loadHistory':

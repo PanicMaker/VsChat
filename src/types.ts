@@ -135,6 +135,8 @@ export interface WebViewInbound {
   valid?: boolean;
   cancelled?: boolean;
   fileStatus?: 'saving' | 'saved' | 'failed' | 'cancelled';
+  videoData?: string;
+  videoMimeType?: string;
   operation?: 'export' | 'backup' | 'restorePreview' | 'restoreConfirm' | 'storage' | 'cleanupPreview' | 'cleanupConfirm';
   previewId?: string;
   data?: Record<string, unknown>;

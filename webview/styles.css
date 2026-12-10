@@ -899,9 +899,16 @@ button.image-container { border: none; font: inherit; color: inherit; text-align
 #file-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; flex-basis: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 4px; }
 #file-draft-name { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .file-draft-status, .file-capability-status { flex-basis: 100%; min-width: 0; font-size: 11px; color: var(--vscode-descriptionForeground, #aaa); overflow-wrap: anywhere; }
-#file-draft-cancel, .attachment-save, .attachment-cancel { align-self: flex-start; padding: 4px 7px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; background: var(--vscode-button-secondaryBackground, #3a3d41); color: var(--vscode-button-secondaryForeground, #fff); font: inherit; font-size: 12px; cursor: pointer; }
-#file-draft-cancel:hover, .attachment-save:hover, .attachment-cancel:hover { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
+#file-draft-cancel, .attachment-save, .attachment-cancel, .attachment-play, #video-preview-close { align-self: flex-start; padding: 4px 7px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; background: var(--vscode-button-secondaryBackground, #3a3d41); color: var(--vscode-button-secondaryForeground, #fff); font: inherit; font-size: 12px; cursor: pointer; }
+#file-draft-cancel:hover, .attachment-save:hover, .attachment-cancel:hover, .attachment-play:hover, #video-preview-close:hover { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
 .attachment-status { font-size: 11px; color: var(--vscode-descriptionForeground, #aaa); white-space: pre-wrap; overflow-wrap: anywhere; }
+#video-preview { box-sizing: border-box; width: min(calc(100% - 20px), 720px); padding: 10px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 6px; background: var(--vscode-editor-background, #202020); color: var(--vscode-editor-foreground, #eee); }
+#video-preview::backdrop { background: rgba(0, 0, 0, 0.55); }
+.video-preview-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#video-preview-name { min-width: 0; overflow-wrap: anywhere; }
+#video-preview-close { flex-shrink: 0; }
+#video-preview-status:empty { display: none; }
+#video-preview-player { display: block; width: 100%; max-height: 68vh; margin-top: 8px; }
 
 /* Data tools retain the live timeline and keep previews separate from actions. */
 #data-toggle, #data-panel button { color: var(--vscode-button-secondaryForeground, #fff); background: var(--vscode-button-secondaryBackground, #3a3d41); border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; padding: 5px 8px; font: inherit; cursor: pointer; }

@@ -325,6 +325,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = this.getHtml();
 
     // Clean up old listeners before adding new ones
+    this.files.cancelVideoPreview();
     this.disposables.forEach(d => d.dispose());
     this.disposables = [];
 
@@ -344,6 +345,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }),
       webviewView.onDidDispose(() => {
         if (this.view !== webviewView) return;
+        this.files.cancelVideoPreview();
         this.archives.invalidatePreviews();
         this.view = null;
         this.viewReady = false;
@@ -403,6 +405,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (msg.command === 'cancelAttachment') {
         this.files.cancel(msg.requestId);
+      } else if (msg.command === 'previewVideo') {
+        if (!this.matchesSelection(msg) || (this.recipientMode && msg.generation !== this.syncCursor?.generation)) {
+          this.postMessage({ command: 'videoPreview', requestId: msg.requestId, recipientId: msg.recipientId,
+            selectionId: msg.selectionId, error: '会话或聊天历史已变化，请重新打开视频。' });
+          return;
+        }
+        const version = this.viewGeneration;
+        const current = () => !this.disposed && version === this.viewGeneration && this.matchesSelection(msg);
+        await this.files.previewVideo(msg, current, this.conversation);
+      } else if (msg.command === 'cancelVideoPreview' && typeof msg.requestId === 'string' && msg.requestId) {
+        this.files.cancelVideoPreview(msg.requestId);
       } else if (msg.command.startsWith('data')) {
         await this.archives.handle(msg);
       } else if (msg.command === 'getSendStatus' && typeof msg.requestId === 'string') {
@@ -707,13 +720,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       message = { ...message, context_token: '' };
       const sourceParts = attachmentParts(message, this.client.channelName);
       if (!sourceParts) return message;
+      const qq = this.client.channelName.toLowerCase() === 'qq';
       const parts = sourceParts.map(part => {
         const { fileMedia: _private, fileAction: _oldAction, ...publicPart } = part;
-        if (part.type !== 4) return publicPart;
+        if (part.type !== 4 && (part.type !== 5 || !qq)) return publicPart;
         const { url: _fileUrl, ...metadata } = publicPart;
         return { ...metadata, fileName: sanitizeFileName(part.fileName), fileAction: this.files.availability(part) };
       });
-      return { ...message, parts, ...(message.type === 4 ? { content: `[文件] ${parts[0]?.fileName || 'attachment'}` } : {}) };
+      const attachmentLabel = message.type === 4 ? '文件' : message.type === 5 && qq ? '视频' : undefined;
+      return { ...message, parts, ...(attachmentLabel ? { content: `[${attachmentLabel}] ${parts[0]?.fileName || 'attachment'}` } : {}) };
     };
     const scoped = this.recipientMode && ['syncMessages', 'loadHistory', 'searchResults', 'messageContext',
       'searchError', 'contextError', 'historyError', 'readStateError', 'revealLatest'].includes(msg.command)
@@ -737,7 +752,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src ${webview.cspSource}; img-src ${webview.cspSource} data: https:;">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src ${webview.cspSource}; img-src ${webview.cspSource} data: https:; media-src blob:;">
         <link href="${stylesUri}" rel="stylesheet">
       </head>
       <body class="mode-chat">
@@ -863,6 +878,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           <button id="lightbox-close">&times;</button>
           <div id="lightbox-zoom">100%</div>
         </div>
+        <dialog id="video-preview" aria-labelledby="video-preview-name">
+          <div class="video-preview-header">
+            <strong id="video-preview-name"></strong>
+            <button id="video-preview-close" type="button" autofocus>关闭</button>
+          </div>
+          <p id="video-preview-status" role="status"></p>
+          <video id="video-preview-player" class="hidden" controls playsinline preload="metadata"></video>
+        </dialog>
         <script src="${richContentUri}"></script>
         <script src="${scriptUri}"></script>
       </body>

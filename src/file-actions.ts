@@ -5,15 +5,16 @@ import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { ChatClient } from './chat-client';
 import { ChatDB } from './chat-db';
-import { ChatMessage, ChatMessagePart, FileDraft, WebViewInbound, WebViewOutbound } from './types';
+import { ChatMessage, ChatMessagePart, FileDraft, MsgType, WebViewInbound, WebViewOutbound } from './types';
 import { FileSendError, MAX_FILE_BYTES, getFileDownloadSpec, sanitizeFileName } from './file-transfer';
-import { recipientId as conversationRecipientId, SendTarget } from './recipient-types';
+import { ConversationRef, recipientId as conversationRecipientId, SendTarget } from './recipient-types';
+import { videoFileName, videoForPlayback, videoFormat } from './video-attachment';
 
 /** Older rows stored either a bare QQ URL or a serialized WeChat file item. */
 export function attachmentParts(message: ChatMessage, channel: string): ChatMessagePart[] | undefined {
   if (message.parts?.length) return message.parts;
-  if (message.type !== 4) return undefined;
-  const part: ChatMessagePart = { type: 4 };
+  if (message.type !== MsgType.File && (message.type !== MsgType.Video || channel.toLowerCase() !== 'qq')) return undefined;
+  const part: ChatMessagePart = { type: message.type };
   if (channel.toLowerCase() === 'qq') {
     if (/^https?:\/\//i.test(message.content)) {
       part.url = message.content;
@@ -44,6 +45,7 @@ interface StagedFile extends FileDraft { filePath: string; active: boolean; reci
 export class FileActions {
   private staged = new Map<string, StagedFile>();
   private transfers = new Map<string, { controller: AbortController; key: string; status: WebViewInbound }>();
+  private videoPreview?: { requestId: string; controller: AbortController };
   private seenTransfers = new Set<string>();
   private disposed = false;
   private selecting = false;
@@ -242,17 +244,31 @@ export class FileActions {
       const result = await read();
       const messageRow = result?.messages.find(row => row.id === targetId);
       const part = messageRow && attachmentParts(messageRow, this.client.channelName)?.[partIndex!];
-      if (!part || part.type !== 4 || result?.generation !== generation) throw new Error('文件不存在或聊天历史已更新。');
+      if (!part || (part.type !== MsgType.File && part.type !== MsgType.Video)
+        || result?.generation !== generation) throw new Error('文件不存在或聊天历史已更新。');
       const availability = this.availability(part);
       if (!availability.canSave || !this.client.downloadFile) throw new Error(availability.reason || '文件不可下载。');
       if (controller.signal.aborted) { report('cancelled'); return; }
-      const destination = await vscode.window.showSaveDialog({ title: '保存聊天文件', saveLabel: '保存',
-        defaultUri: vscode.Uri.file(path.join(os.homedir(), sanitizeFileName(part.fileName))) });
+      const video = part.type === MsgType.Video;
+      // Inspect the actual container before suggesting a name in the save dialog.
+      let bytes: Buffer | undefined;
+      let fileName = sanitizeFileName(part.fileName);
+      if (video) {
+        report('saving');
+        bytes = await this.client.downloadFile(part, controller.signal);
+        if (controller.signal.aborted) { report('cancelled'); return; }
+        if (!Buffer.isBuffer(bytes) || bytes.length > MAX_FILE_BYTES) throw new Error('下载内容无效或超过 20 MiB 限制。');
+        fileName = videoFileName(part.fileName, videoFormat(bytes).extension);
+        if (!(await read())) throw new Error('聊天历史已更新，视频未保存。');
+        if (controller.signal.aborted) { report('cancelled'); return; }
+      }
+      const destination = await vscode.window.showSaveDialog({ title: video ? '保存原始视频' : '保存聊天文件', saveLabel: '保存',
+        defaultUri: vscode.Uri.file(path.join(os.homedir(), fileName)) });
       if (!destination || controller.signal.aborted) { report('cancelled'); return; }
       if (!['file', 'vscode-remote'].includes(destination.scheme)) throw new Error('请选择本地或远程工作区文件位置。');
       if (!(await read())) throw new Error('聊天历史已更新，请重新打开文件卡片。');
       report('saving');
-      const bytes = await this.client.downloadFile(part, controller.signal);
+      bytes ??= await this.client.downloadFile(part, controller.signal);
       if (controller.signal.aborted) { report('cancelled'); return; }
       if (!Buffer.isBuffer(bytes) || bytes.length > MAX_FILE_BYTES) throw new Error('下载内容无效或超过 20 MiB 限制。');
       if (!(await read())) throw new Error('聊天历史已更新，文件未保存。');
@@ -266,10 +282,50 @@ export class FileActions {
     }
   }
 
+  async previewVideo(message: WebViewOutbound, current: () => boolean, conversation?: ConversationRef): Promise<void> {
+    const { requestId, targetId, partIndex, generation, recipientId, selectionId } = message;
+    if (!this.validRequest(requestId) || this.disposed || !current() || this.videoPreview?.requestId === requestId) return;
+    this.cancelVideoPreview();
+    const controller = new AbortController();
+    this.videoPreview = { requestId, controller };
+    const active = () => !this.disposed && !controller.signal.aborted && current();
+    const report = (payload: Partial<WebViewInbound>) => {
+      if (active()) this.post({ command: 'videoPreview', requestId, recipientId, selectionId, ...payload });
+    };
+    try {
+      if (!Number.isSafeInteger(targetId) || targetId! <= 0 || !Number.isSafeInteger(partIndex) || partIndex! < 0
+        || typeof generation !== 'string' || !generation) throw new Error('视频定位信息无效。');
+      const read = () => this.db.getMessageContext({ id: targetId }, generation, 0, conversation);
+      const result = await read();
+      if (!active()) return;
+      const row = result?.messages.find(item => item.id === targetId);
+      const part = row && attachmentParts(row, this.client.channelName)?.[partIndex!];
+      if (part?.type !== MsgType.Video || result?.generation !== generation) throw new Error('视频不存在或聊天历史已更新。');
+      const availability = this.availability(part);
+      if (!availability.canSave || !this.client.downloadFile) throw new Error(availability.reason || '视频不可下载。');
+      const bytes = await this.client.downloadFile(part, controller.signal);
+      if (!active()) return;
+      if (!Buffer.isBuffer(bytes) || bytes.length > MAX_FILE_BYTES) throw new Error('下载内容无效或超过 20 MiB 限制。');
+      const preview = await videoForPlayback(bytes, videoFormat(bytes), controller.signal);
+      if (!active()) return;
+      if (!(await read())) throw new Error('聊天历史已更新，请重新打开视频。');
+      report({ videoData: preview.bytes.toString('base64'), videoMimeType: preview.mimeType });
+    } catch (error) {
+      report({ error: error instanceof Error && !('code' in error) ? error.message : '视频预览失败，请重试或另存为。' });
+    } finally {
+      if (this.videoPreview?.controller === controller) this.videoPreview = undefined;
+    }
+  }
+
+  cancelVideoPreview(requestId?: string): void {
+    if (!requestId || this.videoPreview?.requestId === requestId) this.videoPreview?.controller.abort();
+  }
+
   cancel(requestId?: string): void { if (requestId) this.transfers.get(requestId)?.controller.abort(); }
 
   dispose(): void {
     this.disposed = true;
+    this.cancelVideoPreview();
     for (const transfer of this.transfers.values()) transfer.controller.abort();
     for (const file of this.staged.values()) if (!file.active) this.destroy(file);
   }

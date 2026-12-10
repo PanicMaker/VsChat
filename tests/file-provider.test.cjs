@@ -428,6 +428,54 @@ test('legacy QQ bare URLs resolve into sanitized cards and a remote save destina
   assert.equal(ui.result('attachmentStatus', 'legacy-qq').fileStatus, 'saved');
 });
 
+test('QQ video saves verified QuickTime bytes as MOV even when received as MP4', async (t) => {
+  const bytes = Buffer.from('\x00\x00\x00\x10ftypqt  \x00\x00\x00\x00');
+  const ui = await setup(t, { channel: 'QQ', overrides: { async downloadFile() { return bytes; } } });
+  const part = { type: 5, fileName: 'clip.mp4', mimeType: 'video/mp4', size: bytes.length, url: privateUrl };
+  const targetId = await ui.db.insertMessage({ ...message('qq-video'), type: 5, direction: 'received', content: privateUrl, parts: [part] });
+  const generation = (await ui.db.getSyncSnapshot()).cursor.generation;
+  await ui.provider.refreshSharedHistory(true);
+  const card = ui.posted.filter(value => value.command === 'syncMessages').at(-1).messages.find(row => row.id === targetId);
+  assert.equal(card.parts[0].fileAction.canSave, true);
+  assert.equal(JSON.stringify(card).includes(privateUrl), false);
+
+  vscode.window.nextSaveDialogResult = options => {
+    assert.equal(path.basename(options.defaultUri.fsPath), 'clip.mov');
+    return vscode.Uri.file(path.join(ui.directory, 'clip.mov'));
+  };
+  const request = { command: 'saveAttachment', targetId, partIndex: 0, generation };
+  await ui.send({ ...request, requestId: 'save-video' });
+  assert.equal(ui.result('attachmentStatus', 'save-video').fileStatus, 'saved');
+  assert.deepEqual(workspaceWrites[0].bytes, bytes);
+
+  ui.client.downloadFile = async () => Buffer.from('<html>CDN error</html>');
+  await ui.send({ ...request, requestId: 'not-video' });
+  assert.match(ui.result('attachmentStatus', 'not-video').error, /不是受支持的视频/);
+  assert.equal(saveDialogs.length, 1);
+  assert.equal(workspaceWrites.length, 1);
+});
+
+test('QQ video preview sends bytes without links and drops cancelled requests', async (t) => {
+  const bytes = Buffer.from('1a45dfa39f4282847765626d', 'hex');
+  const ui = await setup(t, { channel: 'QQ', overrides: { async downloadFile() { return bytes; } } });
+  const request = await ui.attachment([{ type: 5, fileName: 'clip.webm', size: bytes.length, url: privateUrl }]);
+  await ui.send({ ...request, command: 'previewVideo', requestId: 'preview-video' });
+  const result = ui.result('videoPreview', 'preview-video');
+  assert.equal(result.videoMimeType, 'video/webm');
+  assert.deepEqual(Buffer.from(result.videoData, 'base64'), bytes);
+  assert.equal(JSON.stringify(result).includes(privateUrl), false);
+
+  const downloading = deferred(), release = deferred();
+  ui.client.downloadFile = async (_, signal) => { downloading.resolve(signal); return release.promise; };
+  const preview = ui.send({ ...request, command: 'previewVideo', requestId: 'cancel-video' });
+  const signal = await downloading.promise;
+  await ui.send({ command: 'cancelVideoPreview', requestId: 'cancel-video' });
+  assert.equal(signal.aborted, true);
+  release.resolve(bytes);
+  await preview;
+  assert.equal(ui.result('videoPreview', 'cancel-video'), undefined);
+});
+
 test('client attachment bytes stage privately and send only after explicit confirmation', async t => {
   const ui = await setup(t);
   await ui.send({ command: 'stageFile', requestId: 'client', fileName: '../../client.txt',
