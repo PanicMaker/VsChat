@@ -10,6 +10,7 @@ import { ChatMessage, ChatMessagePart, ConnectionHealth, MsgType, MsgTypeValue, 
 import * as log from './logger';
 import { parseQqContent } from './qq-content';
 import { FileSendError, MAX_FILE_BYTES, sanitizeFileName, getFileDownloadSpec, downloadFileBytes } from './file-transfer';
+import { QqVideoCache } from './video-cache';
 import { RecipientState, SendTarget, recipientId } from './recipient-types';
 
 const API_BASE_URL = 'https://api.bot.qq.com';
@@ -28,6 +29,7 @@ const GATEWAY_DISPATCH_TIMEOUT_MS = 30_000;
 const GATEWAY_MAX_QUEUED_EVENTS = 256;
 const GATEWAY_MAX_QUEUED_BYTES = 8 * 1024 * 1024;
 const GATEWAY_MAX_PAYLOAD_BYTES = 1024 * 1024;
+const MAX_PENDING_VIDEO_DOWNLOADS = 16;
 
 interface GatewayCheckpoint { sessionId: string; sequence: number; credentialKey: string }
 interface QueuedDispatch {
@@ -205,12 +207,16 @@ export class QqBotClient extends vscode.Disposable {
 
   private cachedProxyUrl = '';
   private cachedProxyAgent: ProxyAgent | undefined;
+  private readonly videoCache: QqVideoCache;
+  private readonly pendingVideoDownloads: ChatMessagePart[] = [];
+  private videoPrefetch?: AbortController;
 
   constructor(
     private context: vscode.ExtensionContext,
     private db: ChatDB
   ) {
     super(() => this.dispose());
+    this.videoCache = new QqVideoCache(context.globalStorageUri.fsPath);
     this.credentialChanges = context.secrets?.onDidChange?.(({ key }) => {
       if (key === QQ_APP_ID_SECRET || key === QQ_APP_SECRET_SECRET) this.invalidateCredentials();
     });
@@ -255,6 +261,8 @@ export class QqBotClient extends vscode.Disposable {
     this.connecting = false;
     if (this.reconnectTimer) this.cancelTimer(this.reconnectTimer);
     this.reconnectTimer = undefined;
+    this.pendingVideoDownloads.length = 0;
+    this.videoPrefetch?.abort();
     if (this.activeGateway) this.detachGateway(this.activeGateway, 'client disconnect');
     this._connected = false;
     this.setHealth('offline', 'QQ Bot 已断开');
@@ -645,6 +653,12 @@ export class QqBotClient extends vscode.Disposable {
       dbId: id, eventKey: this.messageKey(message.id), type, latestAdvanced,
     });
     this._onMessage.fire({ ...chatMessage, id, imageDataUrl } as ChatMessage & { imageDataUrl?: string });
+    for (const part of parts) {
+      if (part.type !== MsgType.Video || !getFileDownloadSpec(part, this.channelName)) continue;
+      if (this.pendingVideoDownloads.length >= MAX_PENDING_VIDEO_DOWNLOADS) break;
+      this.pendingVideoDownloads.push(part);
+    }
+    if (this.pendingVideoDownloads.length) void this.prefetchVideos();
   }
 
   async getRecipients(): Promise<RecipientState> {
@@ -916,7 +930,37 @@ export class QqBotClient extends vscode.Disposable {
   async downloadFile(part: ChatMessagePart, signal?: AbortSignal): Promise<Buffer> {
     const spec = getFileDownloadSpec(part, this.channelName);
     if (!spec) throw new Error('该 QQ 附件没有可用的下载地址');
-    return downloadFileBytes(spec, { dispatcher: this.getProxyAgent(), signal });
+    if (part.type === MsgType.Video) {
+      signal?.throwIfAborted();
+      const cached = await this.videoCache.read(spec);
+      signal?.throwIfAborted();
+      if (cached) return cached;
+    }
+    const bytes = await downloadFileBytes(spec, { dispatcher: this.getProxyAgent(), signal });
+    if (part.type === MsgType.Video && !signal?.aborted) {
+      await this.videoCache.write(spec, bytes).catch(() => {
+        log.warn('[QQ Receive] video could not be cached');
+      });
+    }
+    return bytes;
+  }
+
+  private async prefetchVideos(): Promise<void> {
+    if (this.videoPrefetch || this.disposed) return;
+    const controller = new AbortController();
+    this.videoPrefetch = controller;
+    try {
+      while (this.pendingVideoDownloads.length && !controller.signal.aborted) {
+        const part = this.pendingVideoDownloads.shift()!;
+        try { await this.downloadFile(part, controller.signal); }
+        catch {
+          if (!controller.signal.aborted) log.warn('[QQ Receive] video prefetch failed');
+        }
+      }
+    } finally {
+      this.videoPrefetch = undefined;
+      if (this.pendingVideoDownloads.length) void this.prefetchVideos();
+    }
   }
 
   private async uploadMedia(openId: string, file: Buffer, fileName: string, fileType: 1 | 4, operationId: string, target?: SendTarget): Promise<string> {

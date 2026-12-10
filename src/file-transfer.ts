@@ -195,6 +195,14 @@ async function downloadMediaBytes(
       try { url = new URL(location, url).href; } catch { throw new FileDownloadError(`${kind}下载跳转地址无效。`); }
     }
     if (!response || response.status !== 200) {
+      if (response?.status === 400 && new URL(url).hostname === 'multimedia.nt.qq.com.cn'
+        && /^application\/json\b/i.test(response.headers.get('content-type') || '')) {
+        // QQ's CDN signals expired signed downloads with a JSON response and HTTP 400.
+        const expired = await readBounded(response, 1024, 'QQ CDN 错误响应过长')
+          .then(body => JSON.parse(body.toString('utf8'))?.retcode === -5503007)
+          .catch(() => false);
+        if (expired) throw new FileDownloadError('QQ 附件下载链接已过期，请让对方重新发送。');
+      }
       if (response) await cancelBody(response);
       if (response?.status === 401 || response?.status === 403 || response?.status === 404) {
         throw new FileDownloadError(`${kind}链接已失效或无权访问，请让对方重新发送。`);

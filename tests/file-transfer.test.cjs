@@ -169,6 +169,19 @@ test('HTTP and network failures provide usable errors without signed URLs or key
   dispatcher.assertNoPendingInterceptors();
 });
 
+test('QQ CDN HTTP 400 identifies the expired-link code without disclosing the response body', async t => {
+  const { dispatcher, cdn } = setup(t);
+  const headers = { 'content-type': 'application/json' };
+  cdn.intercept({ path: '/expired-400' }).reply(400,
+    { retcode: -5503007, retmsg: 'download url has expired', secret: 'private' }, { headers });
+  await assert.rejects(downloadFileBytes({ url: url('/expired-400') }, { dispatcher }), {
+    message: 'QQ 附件下载链接已过期，请让对方重新发送。',
+  });
+  cdn.intercept({ path: '/other-400' }).reply(400, { retcode: -1 }, { headers });
+  await assert.rejects(downloadFileBytes({ url: url('/other-400') }, { dispatcher }), /HTTP 400/);
+  dispatcher.assertNoPendingInterceptors();
+});
+
 test('caller cancellation and the total deadline abort downloads distinctly', async t => {
   const { dispatcher, cdn } = setup(t);
   const controller = new AbortController();

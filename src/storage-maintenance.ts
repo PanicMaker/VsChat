@@ -6,6 +6,7 @@ import { ArchiveChannel, ArchiveImage, ArchiveSnapshot, RestoreResult } from './
 
 export const MAX_CACHED_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_BACKUP_IMAGES_BYTES = 64 * 1024 * 1024;
+export const QQ_VIDEO_CACHE_DIRECTORY = 'qq-videos';
 const MAX_SIDECAR_BYTES = Math.ceil(MAX_CACHED_IMAGE_BYTES / 3) * 4 + 256;
 const CACHE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -248,7 +249,7 @@ export async function getStorageUsage(root: string, channel: ArchiveChannel): Pr
     } else if (stat.isFile()) {
       const top = relative.split(path.sep)[0];
       const category = relative === database || relative === `${database}.bak` ? 'databaseBytes'
-        : top === cacheDirectory(channel) ? 'cacheBytes'
+        : (top === cacheDirectory(channel) || (channel === 'qq' && top === QQ_VIDEO_CACHE_DIRECTORY)) ? 'cacheBytes'
           : top === 'file-drafts' ? 'draftBytes'
             : top === 'temp' ? 'temporaryBytes'
               : top === 'cache-quarantine' ? 'quarantineBytes' : 'otherBytes';

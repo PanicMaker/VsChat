@@ -273,6 +273,35 @@ test('QQ download wrapper uses the shared validator and dispatcher without Bot a
   await assert.rejects(client.downloadFile({ type: 4, url: 'https://multimedia.nt.qq.com.cn/download?fileid=cancelled' }, controller.signal));
 });
 
+test('fresh QQ video is cached on receipt and remains usable after the extension host restarts', async t => {
+  const { client, db, directory } = await setup(t);
+  const dispatcher = new MockAgent();
+  dispatcher.disableNetConnect();
+  t.after(() => dispatcher.close());
+  client.getProxyAgent = () => dispatcher;
+  const bytes = Buffer.from('00000010667479707174202000000000', 'hex');
+  const cached = new Promise(resolve => {
+    const original = client.downloadFile.bind(client);
+    client.downloadFile = async (...args) => {
+      try { return await original(...args); }
+      finally { resolve(); }
+    };
+  });
+  const mediaUrl = 'https://multimedia.nt.qq.com.cn/download?fileid=temporary-video';
+  dispatcher.get('https://multimedia.nt.qq.com.cn')
+    .intercept({ path: '/download?fileid=temporary-video', method: 'GET' }).reply(200, bytes);
+  await client.processC2CMessage({ id: 'inbound-video', author: { user_openid: 'peer' },
+    attachments: [{ url: mediaUrl, filename: 'movie.mp4', size: bytes.length, content_type: 'video/mp4' }] });
+  const message = await db.findByMessageId('inbound-video');
+  assert.equal(message.parts[0].type, 5);
+  await cached;
+  dispatcher.assertNoPendingInterceptors();
+  const restarted = new QqBotClient({ globalStorageUri: { fsPath: directory } }, db);
+  restarted.getProxyAgent = () => assert.fail('cached video should not use the original CDN URL');
+  t.after(() => restarted.dispose());
+  assert.deepEqual(await restarted.downloadFile(message.parts[0]), bytes);
+});
+
 test('image upload and reply preparation failures are not-sent, with no final message request', async t => {
   for (const fail of ['upload_prepare', 'put', 'upload_part_finish', 'files', 'reserve']) {
     await t.test(fail, async st => {
