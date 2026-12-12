@@ -230,3 +230,39 @@ test('image preparation rejection is failed while a final unknown error remains 
     assert.equal(ui.outbound.at(-1).sendStatus, expected);
   }
 });
+
+test('overlapping send timings correlate without leaking payloads or accepting arbitrary metrics', async t => {
+  const { outputLines } = require('./runtime.cjs');
+  const { sendPhase } = require('../src/send-timing.ts');
+  const start = outputLines.length;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const ui = setup(t, {
+    async sendText() { sendPhase('platform'); await gate; sendPhase('afterResponse'); },
+    async sendImage() { sendPhase('upload'); throw new FileSendError('/private/secret'); },
+  });
+  const text = { command: 'sendMessage', requestId: 'private-id', text: 'private-text' };
+  const pending = ui.send(text);
+  await ui.send(text);
+  await ui.send({ command: 'sendImage', fileName: 'private.png', requestId: 'secret-id', imageData: 'data:image/png;base64,YWJj' });
+  for (const requestId of ['private-id', 'unknown']) {
+    await ui.send({ command: 'clientSendTiming', requestId, timing: {
+      busyDomMs: 3.2, busyFrameMs: Infinity, ackRoundTripMs: -1, resultMs: 'private', extra: 'secret', draftMs: 1e10,
+    } });
+  }
+  release();
+  await pending;
+  const lines = outputLines.slice(start).filter(line => line.includes('[Send timing]'));
+  assert.doesNotMatch(lines.join(''), /private|secret|YWJj|unknown/);
+  const records = lines.map(line => JSON.parse(line.split('[Send timing] ')[1]));
+  const outcomes = records.filter(row => row.outcome);
+  assert.equal(outcomes.length, 2);
+  const [failed, sent] = outcomes;
+  assert.notEqual(failed.operationId, sent.operationId);
+  assert.equal(failed.outcome, 'failed');
+  assert.equal(failed.lastPhase, 'upload');
+  assert.equal(sent.outcome, 'sent');
+  assert.equal(sent.platformCalls, 1);
+  assert.equal(sent.stagesMs.upload, undefined);
+  assert.deepEqual(records.filter(r => r.client), [{ operationId: sent.operationId, client: { busyDomMs: 3 } }]);
+});

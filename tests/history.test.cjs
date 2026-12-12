@@ -168,7 +168,7 @@ function webview({ state: initialState, channel = 'QQ', deferFileReads = false }
       }
     },
     crypto: require('node:crypto').webcrypto,
-    atob, Blob,
+    atob, Blob, performance,
     URL,
     ResizeObserver: class {
       constructor(callback) { resizeObservers.push(callback); }
@@ -2694,4 +2694,40 @@ test('sticker search failure and recipient switch preserve existing file and tex
   ui.receive({command:'stickerResults',requestId,stickers:[{title:'赞',image:'YWJj'}]});
   assert.equal(ui.element('sticker-results').children.length,0);
   assert.equal(sends(ui).length,0);
+});
+
+test('dropped image feedback and timing follow only the active attempt and never resend', () => {
+  const ui = webview();
+  const data = 'data:image/png;base64,YWJj';
+  ui.dropFiles([{ type: 'image/png', name: 'private.png', data, size: 3 }]);
+  ui.element('text-input').events.keydown({ key: 'Enter', preventDefault() {} });
+  const { requestId } = sends(ui)[0];
+  const reports = () => ui.outbound.filter(msg => msg.command === 'clientSendTiming');
+  assert.match(ui.element('paste-status').textContent, /发送中/);
+  assert.equal(ui.element('send-btn').textContent, '发送中…');
+  assert.equal(ui.element('send-btn').disabled, true);
+  ui.receive({ command: 'sendStatus', requestId: 'stale', sendStatus: 'sent' });
+  for (const sendStatus of ['sending', 'sending', 'uncertain', 'uncertain']) {
+    ui.receive({ command: 'sendStatus', requestId, sendStatus });
+  }
+  assert.equal(reports().length, 2);
+  assert.ok(reports()[0].timing.ackRoundTripMs >= 0);
+  assert.ok(reports()[1].timing.resultMs >= reports()[1].timing.busyDomMs);
+  assert.ok(reports().every(m => m.requestId === requestId && Object.values(m.timing).every(Number.isFinite)));
+  assert.doesNotMatch(JSON.stringify(reports()), /private|YWJj/);
+  assert.match(ui.element('paste-status').textContent, /待确认/);
+  assert.equal(ui.state().drafts.QQ.image.imageData, data);
+  assert.equal(sends(ui).length, 1);
+});
+
+test('file feedback does not attribute a failed attempt to a replacement attachment', () => {
+  const ui = webview();
+  enableFiles(ui);
+  selectFileDraft(ui, 'first');
+  ui.element('send-btn').click();
+  assert.match(fileStatusText(ui), /发送中/);
+  ui.receive({ command: 'sendStatus', requestId: sends(ui)[0].requestId, sendStatus: 'failed' });
+  assert.match(fileStatusText(ui), /发送失败/);
+  selectFileDraft(ui, 'second');
+  assert.match(fileStatusText(ui), /待发送/);
 });

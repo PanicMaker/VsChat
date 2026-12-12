@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { SendTiming, recordClientTiming, sendPhase } from './send-timing';
 import { searchStickers } from './online-stickers';
 import * as vscode from 'vscode';
 import * as path from 'path';
@@ -37,6 +39,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private historyPending: Promise<void> = Promise.resolve();
   private stickerSearch?: AbortController;
   private viewGeneration = 0;
+  private sendOperations = new Map<string, string>();
   private sendResults = new Map<string, WebViewInbound>();
   // Keep only IDs after result eviction; a replay must never deliver twice.
   private seenSendRequests = new Set<string>();
@@ -363,6 +366,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async handleWebViewMessage(msg: WebViewOutbound): Promise<void> {
     if (!msg || typeof msg.command !== 'string') return;
+    if (msg.command === 'clientSendTiming') {
+      const id = typeof msg.requestId === 'string' && this.sendOperations.get(msg.requestId);
+      if (id) recordClientTiming(id, msg.timing);
+      return;
+    }
+    const receivedAt = performance.now();
     const operationId = log.nextId('ui');
     log.debug('[UI] command received', {
       operationId,
@@ -386,7 +395,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.command === 'refreshRecipients') {
         await this.refreshSharedHistory(true);
       } else if (msg.command === 'sendMessage' || msg.command === 'sendImage' || msg.command === 'sendFile') {
-        await this.handleSend(msg, operationId);
+        const kind = msg.command === 'sendMessage' ? 'text' : msg.command === 'sendImage' ? 'image' : 'file';
+        const timing = new SendTiming(operationId, receivedAt, kind);
+        await timing.run(() => this.handleSend(msg, timing));
       } else if (msg.command === 'selectFile' || msg.command === 'stageFile') {
         if (!this.matchesSelection(msg) || (this.recipientMode && !this.conversation)) return;
         await this.files.select(msg);
@@ -570,12 +581,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // Evict completed results first, retaining every in-flight request.
     for (const [id, previous] of this.sendResults) {
       if (this.sendResults.size <= ChatViewProvider.maxSendResults) break;
-      if (previous.sendStatus !== 'sending') this.sendResults.delete(id);
+      if (previous.sendStatus !== 'sending') {
+        this.sendResults.delete(id);
+        this.sendOperations.delete(id);
+      }
     }
     this.postMessage(result);
   }
 
-  private async handleSend(msg: WebViewOutbound, operationId: string): Promise<void> {
+  private async handleSend(msg: WebViewOutbound, timing: SendTiming): Promise<void> {
     if ((msg.command === 'sendFile' || this.recipientMode) && (typeof msg.requestId !== 'string' || !msg.requestId || msg.requestId.length > 128)) {
       this.postMessage({ command: 'error', error: '文件发送请求无效，请重新选择文件。' });
       return;
@@ -589,6 +603,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     if (requestId) {
       this.seenSendRequests.add(requestId);
+      this.sendOperations.set(requestId, timing.operationId);
       this.reportSendResult({ command: 'sendStatus', requestId, sendStatus: 'sending', ...scope });
     }
 
@@ -631,9 +646,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (msg.replyTo !== undefined && (!msg.replyTo || typeof msg.replyTo.messageId !== 'string')) {
           throw new Error('Invalid reply reference');
         }
+        sendPhase('transportPrep');
         transportStarted = true;
         warning = await this.client.sendText(msg.text, reply, target);
       } else if (msg.command === 'sendFile') {
+        sendPhase('transportPrep');
         transportStarted = true;
         warning = await this.files.send(msg.fileId, target, msg.recipientId);
       } else {
@@ -650,9 +667,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ? requestedExtension : '.png';
         tempPath = path.join(tempDir, `img_${randomUUID()}${safeExtension}`);
         fs.writeFileSync(tempPath, image);
+        sendPhase('transportPrep');
         transportStarted = true;
         warning = await this.client.sendImage(tempPath, target);
       }
+      timing.finish(warning ? 'uncertain' : 'sent');
       if (requestId) {
         // The existing transport contract uses warnings for unconfirmed iLink
         // delivery (including accepted replies without message_id).
@@ -661,11 +680,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.postMessage({ command: 'warning', warning });
       }
     } catch (err: any) {
-      log.error('[UI] send failed', { operationId, command: msg.command, channel: this.client.channelName, transportStarted }, log.formatError(err));
+      const outcome = transportStarted && !(err instanceof FileSendError) ? 'uncertain' : 'failed';
+      timing.finish(outcome);
+      log.error('[UI] send failed', { operationId: timing.operationId, command: msg.command, transportStarted, outcome });
       const error = this.publicError(err, '发送失败，请重试。');
       if (requestId) {
         this.reportSendResult({
-          command: 'sendStatus', requestId, sendStatus: transportStarted && !(err instanceof FileSendError) ? 'uncertain' : 'failed', error, ...scope,
+          command: 'sendStatus', requestId, sendStatus: outcome, error, ...scope,
         });
       } else {
         this.postMessage({ command: 'error', error });

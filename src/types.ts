@@ -71,6 +71,7 @@ export interface FileDraft {
 
 // Message from WebView to extension host
 export interface WebViewOutbound {
+  timing?: unknown;
   command: string;
   recipientId?: string;
   selectionId?: string;

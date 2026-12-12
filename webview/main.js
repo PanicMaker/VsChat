@@ -1916,6 +1916,10 @@
       && Number.isFinite(pendingFile.size) && pendingFile.size >= 0 && pendingFile.size <= fileLimit());
   }
 
+  function attachmentLabel() {
+    return ({ sending: '发送中…', failed: '发送失败，草稿已保留', uncertain: '发送结果待确认' })[activeSend.status];
+  }
+
   function showFileDraft() {
     fileDraftBar.classList.toggle('hidden', !pendingFile);
     if (!pendingFile) {
@@ -1928,6 +1932,7 @@
       : !pendingFile.valid ? `${pendingFile.error || '文件草稿已失效'}，请重新选择`
       : !fileCapabilities.canSend ? fileCapabilities.reason || '当前通道不支持发送文件'
       : pendingFile.size > fileLimit() ? `文件超过 ${fileLimitLabel()} 限额，请重新选择`
+      : activeSend?.kind === 'file' && activeSend.fileId === pendingFile.fileId ? attachmentLabel()
       : '待发送 · 文字将保留';
   }
 
@@ -2024,13 +2029,18 @@
     updateComposer();
   }
 
+  function updateImageLabel() {
+    const label = activeSend?.kind === 'image' && activeSend.imageId === pendingImage.id ? attachmentLabel() : '';
+    status.textContent = `${pendingImage.fileName} · ${label || '待发送'}`;
+    status.title = `${sendShortcut === 'ctrlEnter' ? 'Ctrl/Cmd+Enter' : 'Enter'} 发送；文字和引用保留为独立草稿`;
+  }
+
   function showImageDraft() {
     if (pendingImage?.imageData) {
       draftBar.classList.remove('hidden');
       preview.src = pendingImage.imageData;
       preview.classList.remove('hidden');
-      status.textContent = `${pendingImage.fileName} · 待发送`;
-      status.title = `${sendShortcut === 'ctrlEnter' ? 'Ctrl/Cmd+Enter' : 'Enter'} 发送；文字和引用保留为独立草稿`;
+      updateImageLabel();
       return;
     }
     draftBar.classList.add('hidden');
@@ -2120,7 +2130,27 @@
     reader.readAsDataURL(file.type === imageMime(file) ? file : file.slice(0, file.size, imageMime(file)));
   }
 
+  // Keep timings out of persisted drafts. Measure the bridge round trip to
+  // the first host acknowledgement, never subtract clocks across Remote SSH.
+  const sendTimings = new Map();
+  let shortcutStartedAt;
+  function reportClientTiming({ requestId, sendStatus }) {
+    const attempt = sendTimings.get(requestId);
+    if (!attempt) return;
+    const now = performance.now();
+    if (sendStatus === 'sending') {
+      if (attempt.metrics.ackRoundTripMs !== undefined) return;
+      attempt.metrics.ackRoundTripMs = now - attempt.postStart;
+    } else if (['sent', 'failed', 'uncertain'].includes(sendStatus)) {
+      attempt.metrics.resultMs = now - attempt.start;
+      sendTimings.delete(requestId);
+    } else return;
+    // Diagnostics must not interrupt draft recovery or normal status handling.
+    try { vscode.postMessage({ command: 'clientSendTiming', requestId, timing: { ...attempt.metrics } }); } catch {}
+  }
+
   function sendDraft() {
+    const start = shortcutStartedAt ?? performance.now();
     if (!currentChannel || !recipientCanSend() || activeSend || activeFileSelection || pendingImageRead) return;
     const scope = viewScope();
     const requestId = crypto.randomUUID();
@@ -2140,9 +2170,24 @@
       payload = { command: 'sendMessage', text, replyTo: quoteTarget || undefined };
     }
     activeSend = { ...activeSend, ...scope };
+    const draftStart = performance.now();
     persistDraft();
+    const draftMs = performance.now() - draftStart;
     updateComposer();
+    if (activeSend.kind === 'image') updateImageLabel();
+    const metrics = { draftMs, busyDomMs: performance.now() - start };
+    // A frame callback is a rendering opportunity, not proof of screen paint.
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      if (!document.hidden && activeSend?.requestId === requestId && activeSend.status === 'sending') {
+        metrics.busyFrameMs = performance.now() - start;
+      }
+    });
+    if (sendTimings.size >= 64) sendTimings.delete(sendTimings.keys().next().value);
+    const postStart = performance.now();
+    metrics.postStartMs = postStart - start;
+    sendTimings.set(requestId, { start, postStart, metrics });
     postScoped({ ...payload, requestId }, scope);
+    metrics.postSyncMs = performance.now() - postStart;
   }
 
   sendBtn.addEventListener('click', sendDraft);
@@ -2189,6 +2234,8 @@
     } else if (['sending', 'failed', 'uncertain'].includes(message.sendStatus)) {
       activeSend.status = message.sendStatus;
       activeSend.error = message.error || message.warning;
+      if (pendingImage?.imageData && !pendingImageRead && activeSend.kind === 'image'
+          && activeSend.imageId === pendingImage.id) updateImageLabel();
     }
     persistDraft();
     updateComposer();
@@ -2225,12 +2272,16 @@
   });
 
   textInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const keyStart = performance.now();
     const shortcutMatches = sendShortcut === 'ctrlEnter'
       ? (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey
       : !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
-    if (e.key === 'Enter' && shortcutMatches && !e.isComposing && e.keyCode !== 229) {
+    if (shortcutMatches && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      if (!e.repeat) sendBtn.click();
+      if (e.repeat) return;
+      shortcutStartedAt = keyStart;
+      try { sendBtn.click(); } finally { shortcutStartedAt = undefined; }
     }
   });
 
@@ -2675,6 +2726,7 @@
         break;
 
       case 'sendStatus':
+        reportClientTiming(message);
         receiveSendStatus(message);
         break;
 

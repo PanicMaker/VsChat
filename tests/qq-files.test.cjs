@@ -400,3 +400,15 @@ test('media PUT lets fetch compute a single byte-accurate length header', async 
   await QqBotClient.prototype.putUploadPart.call(client, 'https://upload.invalid/part', bytes, 1);
   assert.equal(checked, true);
 });
+
+test('QQ multipart image timing separates prepare, upload, merge and final message', async t => {
+  const { client, filePath } = await setup(t);
+  const { SendTiming } = require('../src/send-timing.ts');
+  const timing = new SendTiming('fixture', performance.now());
+  await timing.run(() => client.sendImage(filePath));
+  timing.finish('sent');
+  const line = require('./runtime.cjs').outputLines.findLast(l => l.includes('[Send timing]'));
+  const { stagesMs, platformCalls } = JSON.parse(line.split('[Send timing] ')[1]);
+  assert.equal(platformCalls, 1);
+  for (const phase of ['uploadPrep', 'upload', 'merge', 'platform', 'afterResponse']) assert.ok(stagesMs[phase] >= 0);
+});
