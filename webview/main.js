@@ -5,6 +5,13 @@
   const sendBtn = document.getElementById('send-btn');
   const emojiBtn = document.getElementById('emoji-btn');
   const emojiPanel = document.getElementById('emoji-panel');
+  const emojiGrid = document.getElementById('emoji-grid');
+  const stickerToggle = document.getElementById('sticker-toggle');
+  const stickerBrowser = document.getElementById('sticker-browser');
+  const stickerQuery = document.getElementById('sticker-query');
+  const stickerResults = document.getElementById('sticker-results');
+  const stickerStatus = document.getElementById('sticker-status');
+  let stickerRequest = null;
   const attachBtn = document.getElementById('attach-btn');
   const fileDraftBar = document.getElementById('file-draft');
   const fileDraftName = document.getElementById('file-draft-name');
@@ -2287,7 +2294,7 @@
       event.preventDefault();
       focusEmoji(Math.max(0, Math.min(next, EMOJIS.length - 1)));
     });
-    emojiPanel.appendChild(cell);
+    emojiGrid.appendChild(cell);
     return cell;
   });
 
@@ -2318,7 +2325,80 @@
     updateComposer();
   }
 
+  function showStickers(open) {
+    stickerRequest = null;
+    stickerResults.replaceChildren();
+    stickerQuery.value = '';
+    stickerStatus.textContent = '';
+    stickerToggle.textContent = open ? '‹ 返回常用表情' : '在线表情包';
+    stickerToggle.setAttribute('aria-expanded', String(open));
+    stickerBrowser.classList.toggle('hidden', !open);
+    emojiGrid.classList.toggle('hidden', open);
+    emojiPanel.scrollTop = 0;
+  }
+
+  stickerToggle.addEventListener('click', () => {
+    const open = stickerBrowser.classList.contains('hidden');
+    showStickers(open);
+    if (open) stickerQuery.focus();
+    else focusEmoji(0);
+  });
+
+  function searchStickers() {
+    const query = stickerQuery.value.trim();
+    if (!query || query.length > 40 || emojiBtn.disabled || stickerBrowser.classList.contains('hidden')) return;
+    stickerRequest = crypto.randomUUID();
+    stickerResults.replaceChildren();
+    stickerStatus.textContent = '正在加载…';
+    vscode.postMessage({ command: 'searchStickers', query, requestId: stickerRequest });
+  }
+
+  stickerQuery.addEventListener('input', () => {
+    stickerRequest = null;
+    stickerResults.replaceChildren();
+    stickerStatus.textContent = '';
+  });
+  document.getElementById('sticker-submit').addEventListener('click', searchStickers);
+  stickerQuery.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) searchStickers();
+  });
+  emojiPanel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    closeEmojiPanel();
+    textInput.focus();
+  });
+
+  function receiveStickers(message) {
+    if (!stickerRequest || message.requestId !== stickerRequest || emojiBtn.disabled) return;
+    const items = message.stickers || [];
+    stickerStatus.textContent = message.error || (items.length ? '' : '未找到，试试“开心”或“猫”。');
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = item.title;
+      const img = document.createElement('img');
+      img.alt = item.title;
+      img.src = 'data:image/png;base64,' + item.image;
+      button.appendChild(img);
+      button.addEventListener('click', () => {
+        if (message.requestId !== stickerRequest || emojiBtn.disabled) return;
+        if (pendingImage || pendingFile || pendingImageRead || activeFileSelection || activeSend) {
+          stickerStatus.textContent = '请先处理已有附件或发送状态。';
+          return;
+        }
+        const bytes = Uint8Array.from(atob(item.image), c => c.charCodeAt(0));
+        closeEmojiPanel();
+        stageAttachment(new File([bytes], 'Fluent-' + item.title + '.png', { type: 'image/png' }));
+      });
+      stickerResults.appendChild(button);
+    }
+  }
+
   function closeEmojiPanel() {
+    showStickers(false);
     emojiPanel.classList.add('hidden');
     emojiBtn.setAttribute('aria-expanded', 'false');
   }
@@ -2588,6 +2668,10 @@
 
       case 'channel':
         restoreDraft(message.channel);
+        break;
+
+      case 'stickerResults':
+        receiveStickers(message);
         break;
 
       case 'sendStatus':

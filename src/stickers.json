@@ -1,0 +1,218 @@
+[
+  {
+    "name": "Grinning face",
+    "keywords": "开心 大笑 哈哈 笑脸",
+    "path": "assets/Grinning%20face/3D/grinning_face_3d.png",
+    "sha256": "175d214df45fe18f6f106a9a094b695689d98abe6f343295fcbd690a7ee4f0ab"
+  },
+  {
+    "name": "Face with tears of joy",
+    "keywords": "笑哭 开心 哈哈 大笑",
+    "path": "assets/Face%20with%20tears%20of%20joy/3D/face_with_tears_of_joy_3d.png",
+    "sha256": "8af20fb0c64c44a8d8c8d047c1410c5e529a37c3158d496832b380198ed2e9c3"
+  },
+  {
+    "name": "Rolling on the floor laughing",
+    "keywords": "笑翻 开心 哈哈 大笑",
+    "path": "assets/Rolling%20on%20the%20floor%20laughing/3D/rolling_on_the_floor_laughing_3d.png",
+    "sha256": "22ebfd950c4df297e784babe1e31bc1713144615f78cb0262c8dc2ce0da90ca0"
+  },
+  {
+    "name": "Smiling face with smiling eyes",
+    "keywords": "微笑 开心 可爱 笑脸",
+    "path": "assets/Smiling%20face%20with%20smiling%20eyes/3D/smiling_face_with_smiling_eyes_3d.png",
+    "sha256": "73dce77bd423b2531809763025d20faca40d2391fd12dc1fc88a986872d8214a"
+  },
+  {
+    "name": "Smiling face with hearts",
+    "keywords": "喜欢 开心 爱心 抱抱",
+    "path": "assets/Smiling%20face%20with%20hearts/3D/smiling_face_with_hearts_3d.png",
+    "sha256": "2b8c4abe57a81fe3805ec0c271f855984e9f4a7a1d10053050a4db7b6def778e"
+  },
+  {
+    "name": "Star-struck",
+    "keywords": "崇拜 开心 惊喜",
+    "path": "assets/Star-struck/3D/star-struck_3d.png",
+    "sha256": "89a14e242892cbe067095b75eb51cd55692841bceb384a45a90f8f3f8b9b2e9b"
+  },
+  {
+    "name": "Partying face",
+    "keywords": "庆祝 开心 生日",
+    "path": "assets/Partying%20face/3D/partying_face_3d.png",
+    "sha256": "e01bd94de6b85468f6e59da55d380985c363f6bc300b412d18290f143f7e44a9"
+  },
+  {
+    "name": "Winking face",
+    "keywords": "眨眼 开心 调皮",
+    "path": "assets/Winking%20face/3D/winking_face_3d.png",
+    "sha256": "f14edbaa23f127ee6ee7c4a17b35969405a3c441b3f79c3356cc6406c1bf9ae4"
+  },
+  {
+    "name": "Smiling face with heart-eyes",
+    "keywords": "花痴 喜欢 爱心",
+    "path": "assets/Smiling%20face%20with%20heart-eyes/3D/smiling_face_with_heart-eyes_3d.png",
+    "sha256": "2b5ab00dd73673faa86463eac8787b7fc366935c4d82a54451df33443190b9cc"
+  },
+  {
+    "name": "Face blowing a kiss",
+    "keywords": "亲亲 飞吻 喜欢 爱心",
+    "path": "assets/Face%20blowing%20a%20kiss/3D/face_blowing_a_kiss_3d.png",
+    "sha256": "5a993350588f243ae13c011b5cb8cc4a5f497d2cc213adfefc5ded40196afe10"
+  },
+  {
+    "name": "Red heart",
+    "keywords": "爱心 红心 喜欢",
+    "path": "assets/Red%20heart/3D/red_heart_3d.png",
+    "sha256": "7218cb9f08ed1ef38fcd83fe699a1125d07f50725f4c87a68cb7c9f4efb3c32b"
+  },
+  {
+    "name": "Two hearts",
+    "keywords": "爱心 比心 喜欢",
+    "path": "assets/Two%20hearts/3D/two_hearts_3d.png",
+    "sha256": "b882b5354fd3da839dfb0d2dc0481dfbedddd0d4e91eef43a4894580199dbad9"
+  },
+  {
+    "name": "Loudly crying face",
+    "keywords": "大哭 难过 伤心",
+    "path": "assets/Loudly%20crying%20face/3D/loudly_crying_face_3d.png",
+    "sha256": "9e7b740110d12731e7416c8958b88bfadd75e0e7121ab0245e581e8f70491e02"
+  },
+  {
+    "name": "Crying face",
+    "keywords": "流泪 难过 伤心 哭",
+    "path": "assets/Crying%20face/3D/crying_face_3d.png",
+    "sha256": "9fb63e831445543e063c675ea3d428feedfe4c66a6630ae0f9223c6f9b17653f"
+  },
+  {
+    "name": "Pleading face",
+    "keywords": "委屈 难过 求求 可爱",
+    "path": "assets/Pleading%20face/3D/pleading_face_3d.png",
+    "sha256": "7dfc89c51118f0adecf886063b5eafce140a613075394ebe22ed9dd2bd9e9c4f"
+  },
+  {
+    "name": "Angry face",
+    "keywords": "生气 愤怒",
+    "path": "assets/Angry%20face/3D/angry_face_3d.png",
+    "sha256": "7e1ae11f16a882e61391c42d860632525290d11d7e9bb5e8ecab02f63d305414"
+  },
+  {
+    "name": "Thinking face",
+    "keywords": "思考 疑问",
+    "path": "assets/Thinking%20face/3D/thinking_face_3d.png",
+    "sha256": "cd29da5c3886e1e25726d3cf6ff79faa2f0d631b1c0873b115be287d358fc4be"
+  },
+  {
+    "name": "Face with rolling eyes",
+    "keywords": "白眼 无语",
+    "path": "assets/Face%20with%20rolling%20eyes/3D/face_with_rolling_eyes_3d.png",
+    "sha256": "2c1d7babfd5b788a90d960bf3690c39fcdc9cad37b0c7cad6c4b5d6d1b79d8c4"
+  },
+  {
+    "name": "Sleeping face",
+    "keywords": "晚安 睡觉 困",
+    "path": "assets/Sleeping%20face/3D/sleeping_face_3d.png",
+    "sha256": "c7d1cd5d04ae7214b6ae92b9802b6c860729c755da0020ccec22c7c8171f18fa"
+  },
+  {
+    "name": "Yawning face",
+    "keywords": "困 晚安",
+    "path": "assets/Yawning%20face/3D/yawning_face_3d.png",
+    "sha256": "3a6f9f61b703d0a21c67eeabde6771fd8916ed18e3c49f96942675b76e566a7a"
+  },
+  {
+    "name": "Saluting face",
+    "keywords": "收到 好的 敬礼",
+    "path": "assets/Saluting%20face/3D/saluting_face_3d.png",
+    "sha256": "3a18f67e9cb6edaa18e9331451f9b93527aca574c52f9e6d896cce691e737b5a"
+  },
+  {
+    "name": "Smiling face with sunglasses",
+    "keywords": "酷 得意",
+    "path": "assets/Smiling%20face%20with%20sunglasses/3D/smiling_face_with_sunglasses_3d.png",
+    "sha256": "e98cb43a7a531289c82eb57441eb20cd88cb53b895c212d8e3abf05dd2647da1"
+  },
+  {
+    "name": "Cat face",
+    "keywords": "猫咪 可爱 动物",
+    "path": "assets/Cat%20face/3D/cat_face_3d.png",
+    "sha256": "d930f2aee8ae47cb3ca26f2594ddd15df42345d952b5903b776adf4a728860b5"
+  },
+  {
+    "name": "Grinning cat",
+    "keywords": "猫咪 开心 可爱 动物",
+    "path": "assets/Grinning%20cat/3D/grinning_cat_3d.png",
+    "sha256": "d930f2aee8ae47cb3ca26f2594ddd15df42345d952b5903b776adf4a728860b5"
+  },
+  {
+    "name": "Cat with tears of joy",
+    "keywords": "猫咪 笑哭 哈哈 动物",
+    "path": "assets/Cat%20with%20tears%20of%20joy/3D/cat_with_tears_of_joy_3d.png",
+    "sha256": "ef898754403fe81aece4059a32a1aeba623ce6404df2868e6ba848757541f251"
+  },
+  {
+    "name": "Smiling cat with heart-eyes",
+    "keywords": "猫咪 喜欢 爱心 动物",
+    "path": "assets/Smiling%20cat%20with%20heart-eyes/3D/smiling_cat_with_heart-eyes_3d.png",
+    "sha256": "7f5ca63e7231af11a6aba486bcca01785cca2f724f34b728ffc141c961986ebf"
+  },
+  {
+    "name": "Kissing cat",
+    "keywords": "猫咪 亲亲 动物",
+    "path": "assets/Kissing%20cat/3D/kissing_cat_3d.png",
+    "sha256": "d31ec3990e7989fa64d96514e9f78c4be16481fa387990b217987e7660ab3ad0"
+  },
+  {
+    "name": "Crying cat",
+    "keywords": "猫咪 伤心 难过 动物",
+    "path": "assets/Crying%20cat/3D/crying_cat_3d.png",
+    "sha256": "bc68537a49704dd065f935c1c78efc63ab826a980c2ff112cf4c241ce5955b14"
+  },
+  {
+    "name": "Dog face",
+    "keywords": "狗狗 可爱 动物",
+    "path": "assets/Dog%20face/3D/dog_face_3d.png",
+    "sha256": "7db4c311218a47053e490ec53e7b3995bb83246b0d6992e135868a5220bb32e7"
+  },
+  {
+    "name": "Panda",
+    "keywords": "熊猫 可爱 动物",
+    "path": "assets/Panda/3D/panda_3d.png",
+    "sha256": "31524ed035f8d769bc7d437268f30a65eb309ea216e84c09823d4f36c2f97070"
+  },
+  {
+    "name": "Rabbit face",
+    "keywords": "兔子 可爱 动物",
+    "path": "assets/Rabbit%20face/3D/rabbit_face_3d.png",
+    "sha256": "49e3894d0e17c2eeea2b81f50d36ff407731d8b1983f3b5d71a7f7304dcbd5b3"
+  },
+  {
+    "name": "Rose",
+    "keywords": "玫瑰 鲜花 谢谢",
+    "path": "assets/Rose/3D/rose_3d.png",
+    "sha256": "24a9794f108eb27d8d51ac8fc1898f8cee20e19f1b4e8c063efec5215d28d947"
+  },
+  {
+    "name": "Party popper",
+    "keywords": "礼花 庆祝 生日",
+    "path": "assets/Party%20popper/3D/party_popper_3d.png",
+    "sha256": "70a8e2f9daf1646be9e773751b7f3b6b281a2415cf29c3c3aeebd9c923cdc3e0"
+  },
+  {
+    "name": "Birthday cake",
+    "keywords": "蛋糕 庆祝 生日",
+    "path": "assets/Birthday%20cake/3D/birthday_cake_3d.png",
+    "sha256": "5c5d6961fde0fa82d1aa2242f938ff10b0327e791674c625c912f13ff206933b"
+  },
+  {
+    "name": "Clapping hands",
+    "keywords": "鼓掌 赞 厉害",
+    "path": "assets/Clapping%20hands/Default/3D/clapping_hands_3d_default.png",
+    "sha256": "54075bd39fd3e1860ba39898d73e61096c0e0e633ac5e9840beefddaf1d75113"
+  },
+  {
+    "name": "Thumbs up",
+    "keywords": "点赞 好的 赞 厉害",
+    "path": "assets/Thumbs%20up/Default/3D/thumbs_up_3d_default.png",
+    "sha256": "a48dbe89a1a16969593db76f5bec45e9e537e0f090e7609caa8d9a3ff598d1d2"
+  }
+]

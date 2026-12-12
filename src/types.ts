@@ -100,6 +100,7 @@ export interface WebViewOutbound {
 
 // Message from extension host to WebView
 export interface WebViewInbound {
+  stickers?: import('./online-stickers').Sticker[];
   command: string;
   connectionHealth?: ConnectionHealth;
   recipientId?: string;

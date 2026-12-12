@@ -2598,11 +2598,10 @@ test('image-only shortcut and button both respect disconnected recipient status 
 test('emoji insertion preserves graphemes, selection, channel drafts and explicit send', () => {
   const ui = webview();
   const input = ui.element('text-input');
-  const panel = ui.element('emoji-panel');
   const toggle = ui.element('emoji-btn');
   const pick = emoji => {
     toggle.click();
-    panel.children.find(item => item.textContent === emoji).click();
+    ui.element('emoji-grid').children.find(item => item.textContent === emoji).click();
     assert.equal(toggle.attributes['aria-expanded'], 'false');
   };
   writeDraft(ui, '你👩‍💻好');
@@ -2633,10 +2632,66 @@ test('emoji picker preserves pending image and leaves emoji as independent text'
   const ui = webview();
   pasteImage(ui);
   ui.element('emoji-btn').click();
-  ui.element('emoji-panel').children[0].click();
+  ui.element('emoji-grid').children[0].click();
   assert.equal(sends(ui).length, 0);
   ui.element('send-btn').click();
   assert.equal(sends(ui)[0].command, 'sendImage');
   ui.receive({ command: 'sendStatus', requestId: sends(ui)[0].requestId, sendStatus: 'sent' });
   assert.equal(ui.element('text-input').value, '😀');
+});
+
+test('online sticker lookup is explicit, isolated and ignores obsolete results', () => {
+  const ui = webview();
+  writeDraft(ui, 'private draft');
+  ui.element('emoji-btn').click();
+  ui.element('sticker-toggle').click();
+  const query = ui.element('sticker-query');
+  const requests = () => ui.outbound.filter(m => m.command === 'searchStickers');
+  ui.element('sticker-submit').click();
+  query.value = '开心';
+  query.events.input();
+  query.events.keydown({key:'Enter', isComposing:true});
+  assert.equal(requests().length, 0);
+  query.events.keydown({key:'Enter', preventDefault() {}});
+  assert.deepEqual(Object.keys(requests()[0]).sort(), ['command','query','requestId']);
+  const reply = request => ui.receive({command:'stickerResults',requestId:request.requestId,
+    stickers:[{title:'<script>unsafe</script>',image:'YWJj'}]});
+  query.value = '猫';
+  query.events.input();
+  ui.element('sticker-submit').click();
+  reply(requests()[0]);
+  const results = ui.element('sticker-results');
+  assert.equal(results.children.length,0);
+  reply(requests()[1]);
+  assert.equal(results.children[0].children[0].alt,'<script>unsafe</script>');
+  assert.equal(results.children[0].children.length,1);
+  ui.receive({command:'channel',channel:'WeChat'});
+  reply(requests()[1]);
+  assert.equal(results.children.length,0);
+  ui.receive({command:'channel',channel:'QQ'});
+  assert.equal(ui.element('text-input').value,'private draft');
+  assert.equal(sends(ui).length,0);
+});
+
+test('sticker search failure and recipient switch preserve existing file and text', () => {
+  const ui = webview();
+  manageRecipients(ui);
+  const alice = chooseRecipient(ui, 'alice');
+  writeDraft(ui, 'draft');
+  enableFiles(ui);
+  chooseClientFile(ui);
+  ui.receive({ command: 'fileSelected', requestId: ui.outbound.at(-1).requestId, ...alice,
+    fileDraft: { fileId: 'opaque-file', fileName: 'test.txt', size: 3 } });
+  ui.element('emoji-btn').click(); ui.element('sticker-toggle').click();
+  ui.element('sticker-query').value='赞';
+  ui.element('sticker-submit').click();
+  const requestId=ui.outbound.at(-1).requestId;
+  ui.receive({command:'stickerResults',requestId,error:'加载失败',stickers:[]});
+  assert.equal(ui.element('sticker-status').textContent,'加载失败');
+  assert.equal(ui.element('text-input').value,'draft');
+  assert.equal(recipientDraft(ui,'alice').file.fileId,'opaque-file');
+  chooseRecipient(ui,'bob');
+  ui.receive({command:'stickerResults',requestId,stickers:[{title:'赞',image:'YWJj'}]});
+  assert.equal(ui.element('sticker-results').children.length,0);
+  assert.equal(sends(ui).length,0);
 });

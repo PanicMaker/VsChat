@@ -301,6 +301,8 @@ QQ 为心跳 ACK 设置超时；心跳请求、ACK、重连和会话失效等控
 
 点击输入框旁的 😊，用鼠标或方向键和 Enter 选择表情，Esc 关闭。表情会插入光标处或替换选中文字，可单独发送或与文字混发。
 
+在 😊 → **在线表情包** 输入“开心”“猫”等关键词并搜索。本地匹配精选的 [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji)（MIT），联网加载静态 PNG。点选后加入图片草稿，确认后再发送。
+
 在 VS Code 设置中修改 `vschat.sendShortcut`：`enter`（默认）为 Enter 发送、Shift+Enter 换行；`ctrlEnter` 为 Ctrl+Enter 或 Cmd+Enter 发送、Enter 换行。修改立即生效，无需重载，输入框提示会同步更新，已有草稿保留。
 
 两种模式下，输入法组合输入及带 Shift 或 Alt 的 Enter 都不会发送；默认 `enter` 模式下，Ctrl/Cmd+Enter 也不会发送。也可以点击发送按钮提交草稿。

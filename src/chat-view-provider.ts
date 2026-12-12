@@ -1,3 +1,4 @@
+import { searchStickers } from './online-stickers';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -34,6 +35,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private contextRequestId: string | undefined;
   private historyStartId: number | undefined;
   private historyPending: Promise<void> = Promise.resolve();
+  private stickerSearch?: AbortController;
   private viewGeneration = 0;
   private sendResults = new Map<string, WebViewInbound>();
   // Keep only IDs after result eviction; a replay must never deliver twice.
@@ -301,6 +303,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     _token: vscode.CancellationToken
   ): void {
     this.archives.invalidatePreviews();
+    this.stickerSearch?.abort();
     this.view = webviewView;
     this.viewReady = false;
     this.searchRequestId = undefined;
@@ -347,6 +350,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (this.view !== webviewView) return;
         this.files.cancelVideoPreview();
         this.archives.invalidatePreviews();
+        this.stickerSearch?.abort();
         this.view = null;
         this.viewReady = false;
         this.historyStartId = undefined;
@@ -368,7 +372,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       hasReply: Boolean(msg.replyTo),
     });
     try {
-      if (msg.command === 'selectRecipient') {
+      if (msg.command === 'searchStickers') {
+        if (typeof msg.requestId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(msg.requestId)) return;
+        this.stickerSearch?.abort();
+        const controller = this.stickerSearch = new AbortController();
+        const generation = this.viewGeneration;
+        const result = await searchStickers(msg.query, controller);
+        if (this.stickerSearch === controller && generation === this.viewGeneration && !this.disposed) {
+          this.postMessage({ command: 'stickerResults', requestId: msg.requestId, ...result });
+        }
+      } else if (msg.command === 'selectRecipient') {
         await this.selectRecipient(msg);
       } else if (msg.command === 'refreshRecipients') {
         await this.refreshSharedHistory(true);
@@ -871,7 +884,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             <details id="connection-picker" class="composer-picker"><summary id="connection-status" class="hidden" role="status" aria-live="polite"></summary><div id="connection-detail" class="composer-menu"></div></details>
             <button id="send-btn" type="button">Send</button>
           </div>
-          <div id="emoji-panel" class="hidden" role="group" aria-label="常用表情"></div>
+          <div id="emoji-panel" class="hidden" role="group" aria-label="表情">
+            <div id="emoji-grid"></div>
+            <button type="button" id="sticker-toggle" aria-controls="sticker-browser" aria-expanded="false">在线表情包</button>
+            <div id="sticker-browser" class="hidden">
+              <div class="sticker-search">
+                <input id="sticker-query" maxlength="40" aria-label="表情包关键词" placeholder="开心、猫、点赞…">
+                <button type="button" id="sticker-submit">搜索</button>
+              </div>
+              <small>Microsoft Fluent Emoji · MIT · 静态 PNG</small>
+              <div id="sticker-status" role="status"></div>
+              <div id="sticker-results"></div>
+            </div>
+          </div>
         </div>
         <div id="lightbox" class="hidden">
           <img id="lightbox-img" src="" alt="Preview">
@@ -896,6 +921,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.stickerSearch?.abort();
     this.files.dispose();
     this.archives.dispose();
     this.presentation.clear();
