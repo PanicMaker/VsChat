@@ -1,4 +1,3 @@
-import { searchCommons } from './commons-stickers';
 import { searchStickers } from './online-stickers';
 import * as vscode from 'vscode';
 import * as path from 'path';
@@ -36,7 +35,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private contextRequestId: string | undefined;
   private historyStartId: number | undefined;
   private historyPending: Promise<void> = Promise.resolve();
-  private nextCommonsSearch = 0;
   private stickerSearch?: AbortController;
   private viewGeneration = 0;
   private sendResults = new Map<string, WebViewInbound>();
@@ -374,18 +372,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       hasReply: Boolean(msg.replyTo),
     });
     try {
-      if (msg.command === 'searchStickers' || msg.command === 'searchCommons') {
+      if (msg.command === 'searchStickers') {
         if (typeof msg.requestId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(msg.requestId)) return;
         this.stickerSearch?.abort();
-        const commons = msg.command === 'searchCommons';
-        if (commons && Date.now() < this.nextCommonsSearch) {
-          this.postMessage({ command: 'stickerResults', requestId: msg.requestId, stickers: [], error: '搜索过快，请稍后重试。' });
-          return;
-        }
-        if (commons) this.nextCommonsSearch = Date.now() + 2000;
         const controller = this.stickerSearch = new AbortController();
         const generation = this.viewGeneration;
-        const result = await (commons ? searchCommons : searchStickers)(msg.query, controller);
+        const result = await searchStickers(msg.query, controller);
         if (this.stickerSearch === controller && generation === this.viewGeneration && !this.disposed) {
           this.postMessage({ command: 'stickerResults', requestId: msg.requestId, ...result });
         }
@@ -896,15 +888,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             <div id="emoji-grid"></div>
             <button type="button" id="sticker-toggle" aria-controls="sticker-browser" aria-expanded="false">在线表情包</button>
             <div id="sticker-browser" class="hidden">
-              <select id="sticker-source" aria-label="图片来源">
-                <option value="commons">开放图库 · Wikimedia Commons</option>
-                <option value="fluent">精选表情 · Microsoft Fluent</option>
-              </select>
               <div class="sticker-search">
-                <input id="sticker-query" maxlength="40" aria-label="表情包关键词" placeholder="猫、企鹅、robot…">
+                <input id="sticker-query" maxlength="40" aria-label="表情包关键词" placeholder="开心、猫、点赞…">
                 <button type="button" id="sticker-submit">搜索</button>
               </div>
-              <small id="sticker-hint"></small>
+              <small>Microsoft Fluent Emoji · MIT · 静态 PNG</small>
               <div id="sticker-status" role="status"></div>
               <div id="sticker-results"></div>
             </div>

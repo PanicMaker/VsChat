@@ -5,7 +5,7 @@ import catalog from './stickers.json';
 // Only immutable, reviewed PNGs from Microsoft Fluent Emoji (see THIRD_PARTY_NOTICES.md).
 const ROOT = 'https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/';
 const LIMIT = 256 * 1024;
-export interface Sticker { title: string; image: string; author?: string; pageId?: number }
+export interface Sticker { title: string; image: string }
 
 async function load(item: typeof catalog[number], signal: AbortSignal, request: typeof fetch): Promise<Sticker> {
   const response = await request(ROOT + item.path, {
