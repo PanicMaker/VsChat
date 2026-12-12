@@ -173,7 +173,7 @@
     document.body.className = `mode-${mode}${searchOpen ? ' search-open' : ''}${dataOpen ? ' data-open' : ''}`;
     textInput.placeholder = MODE_PLACEHOLDERS[mode];
     sendBtn.textContent = activeSend?.status === 'sending' ? '发送中…' : MODE_SEND_LABELS[mode];
-    emojiPanel?.classList.add('hidden');
+    closeEmojiPanel();
     updateQuoteBar();
     persistDraft();
     resizeInput();
@@ -259,6 +259,7 @@
     attachBtn.disabled = locked || Boolean(activeFileSelection) || Boolean(pendingImageRead);
     fileDraftCancel.disabled = locked;
     emojiBtn.disabled = locked;
+    if (locked) closeEmojiPanel();
     quoteCancel.disabled = locked;
     document.getElementById('paste-cancel').disabled = locked;
     sendBtn.disabled = locked || !recipientCanSend() || Boolean(activeSend) || Boolean(activeFileSelection) || Boolean(pendingImageRead)
@@ -302,6 +303,7 @@
   }
 
   function loadCurrentDraft() {
+    closeEmojiPanel();
     const draft = drafts[currentDraftKey()] || {};
     textInput.value = typeof draft.text === 'string' ? draft.text : '';
     quoteTarget = draft.quote || null;
@@ -2221,7 +2223,7 @@
       : !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
     if (e.key === 'Enter' && shortcutMatches && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      sendBtn.click();
+      if (!e.repeat) sendBtn.click();
     }
   });
 
@@ -2250,37 +2252,86 @@
     '👍', '👎', '👏', '🙏', '🤝', '💪', '✌️', '🤞',
     '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '💯',
     '🎉', '🎊', '🎂', '🌹', '🌸', '⭐', '🔥', '✨',
+    '👍🏽', '🫶', '🥰', '🥹', '🤗', '👀', '👩‍💻', '👨‍💻',
     '☀️', '🌈', '🍎', '🍺', '☕', '🐶', '🐱', '🐼',
   ];
 
-  emojiPanel.innerHTML = EMOJIS.map((e) => `<span class="emoji">${e}</span>`).join('');
+  const emojiCells = EMOJIS.map((emoji, index) => {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'emoji';
+    cell.textContent = emoji;
+    cell.tabIndex = -1;
+    cell.addEventListener('click', () => {
+      if (emojiBtn.disabled || emojiPanel.classList.contains('hidden')) return;
+      closeEmojiPanel();
+      insertEmoji(emoji);
+    });
+    cell.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) {
+        if (event.key === 'Enter') event.preventDefault();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeEmojiPanel();
+        textInput.focus();
+        return;
+      }
+      const firstTop = emojiCells[0].offsetTop;
+      const secondRow = emojiCells.findIndex(item => item.offsetTop !== firstTop);
+      const columns = secondRow > 0 ? secondRow : emojiCells.length;
+      const next = { ArrowLeft: index - 1, ArrowRight: index + 1,
+        ArrowUp: index - columns, ArrowDown: index + columns, Home: 0, End: EMOJIS.length - 1 }[event.key];
+      if (typeof next !== 'number') return;
+      event.preventDefault();
+      focusEmoji(Math.max(0, Math.min(next, EMOJIS.length - 1)));
+    });
+    emojiPanel.appendChild(cell);
+    return cell;
+  });
+
+  function focusEmoji(index) {
+    emojiCells.forEach((cell, i) => { cell.tabIndex = i === index ? 0 : -1; });
+    emojiCells[index].focus();
+  }
 
   function insertEmoji(emoji) {
     if (!currentChannel || !recipientCanEdit() || activeSend?.status === 'sending') return;
-    const start = textInput.selectionStart ?? textInput.value.length;
-    const end = textInput.selectionEnd ?? textInput.value.length;
-    textInput.value = textInput.value.slice(0, start) + emoji + textInput.value.slice(end);
+    const value = textInput.value;
+    let start = textInput.selectionStart ?? value.length;
+    let end = textInput.selectionEnd ?? start;
+    // A programmatic selection can bisect a surrogate pair or a joined emoji.
+    if (value && typeof Intl.Segmenter === 'function') {
+      const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value);
+      const collapsed = start === end;
+      const first = segments.containing(start);
+      const last = segments.containing(end);
+      if (last && last.index < end) end = last.index + last.segment.length;
+      start = collapsed ? end : first?.index ?? start;
+    }
+    textInput.value = value.slice(0, start) + emoji + value.slice(end);
     textInput.focus();
-    const pos = start + emoji.length;
-    textInput.setSelectionRange(pos, pos);
+    textInput.setSelectionRange(start + emoji.length, start + emoji.length);
     resizeInput();
     persistDraft();
+    updateComposer();
   }
 
   function closeEmojiPanel() {
     emojiPanel.classList.add('hidden');
+    emojiBtn.setAttribute('aria-expanded', 'false');
   }
 
-  emojiBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    emojiPanel.classList.toggle('hidden');
+  emojiBtn.addEventListener('click', () => {
+    if (!emojiPanel.classList.contains('hidden')) return closeEmojiPanel();
+    emojiPanel.classList.remove('hidden');
+    emojiBtn.setAttribute('aria-expanded', 'true');
+    focusEmoji(0);
   });
 
-  emojiPanel.addEventListener('click', (e) => {
-    const cell = e.target.closest('.emoji');
-    if (!cell) return;
-    insertEmoji(cell.textContent);
-    closeEmojiPanel();
+  emojiPanel.addEventListener('focusout', event => {
+    if (event.relatedTarget !== emojiBtn && !emojiPanel.contains(event.relatedTarget)) closeEmojiPanel();
   });
 
   document.addEventListener('click', (e) => {

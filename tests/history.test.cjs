@@ -2594,3 +2594,49 @@ test('image-only shortcut and button both respect disconnected recipient status 
   assert.equal(sends(ui).length, 0);
   assert.equal(ui.element('paste-preview').src, file.data);
 });
+
+test('emoji insertion preserves graphemes, selection, channel drafts and explicit send', () => {
+  const ui = webview();
+  const input = ui.element('text-input');
+  const panel = ui.element('emoji-panel');
+  const toggle = ui.element('emoji-btn');
+  const pick = emoji => {
+    toggle.click();
+    panel.children.find(item => item.textContent === emoji).click();
+    assert.equal(toggle.attributes['aria-expanded'], 'false');
+  };
+  writeDraft(ui, '你👩‍💻好');
+  input.setSelectionRange(2, 3);
+  pick('👍🏽');
+  assert.equal(input.value, '你👍🏽好');
+  assert.equal(input.selectionStart, '你👍🏽'.length);
+  input.setSelectionRange(2, 2);
+  pick('❤️');
+  assert.equal(input.value, '你👍🏽❤️好');
+  toggle.click();
+  ui.receive({ command: 'channel', channel: 'WeChat' });
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(input.value, '');
+  pick('👩‍💻');
+  input.events.keydown({ key: 'Enter', repeat: true, preventDefault() {} });
+  input.events.keydown({ key: 'Enter', isComposing: true });
+  assert.equal(sends(ui).length, 0);
+  input.events.keydown({ key: 'Enter', preventDefault() {} });
+  assert.equal(sends(ui)[0].text, '👩‍💻');
+  ui.receive({ command: 'channel', channel: 'QQ' });
+  assert.equal(input.value, '你👍🏽❤️好');
+  ui.element('send-btn').click();
+  assert.equal(sends(ui)[1].text, '你👍🏽❤️好');
+});
+
+test('emoji picker preserves pending image and leaves emoji as independent text', () => {
+  const ui = webview();
+  pasteImage(ui);
+  ui.element('emoji-btn').click();
+  ui.element('emoji-panel').children[0].click();
+  assert.equal(sends(ui).length, 0);
+  ui.element('send-btn').click();
+  assert.equal(sends(ui)[0].command, 'sendImage');
+  ui.receive({ command: 'sendStatus', requestId: sends(ui)[0].requestId, sendStatus: 'sent' });
+  assert.equal(ui.element('text-input').value, '😀');
+});

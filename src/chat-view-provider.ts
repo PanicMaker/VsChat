@@ -854,7 +854,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           <input type="file" id="file-input" class="hidden">
           <textarea id="text-input" rows="1" aria-label="消息内容" title="Enter 发送，Shift+Enter 换行" placeholder="Type a message..."></textarea>
           <div class="composer-actions">
-            <button id="emoji-btn" type="button" title="插入表情" aria-label="插入表情">😊</button>
+            <button id="emoji-btn" type="button" title="插入表情" aria-label="插入表情" aria-controls="emoji-panel" aria-expanded="false">😊</button>
             <button id="attach-btn" type="button" title="添加图片或文件" aria-label="添加图片或文件">📎</button>
             <details id="recipient-picker" class="composer-picker"><summary id="recipient-summary" title="选择收件人">收件人</summary><div class="composer-menu">
         <div id="recipient-bar" class="recipient-bar hidden">
@@ -871,7 +871,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             <details id="connection-picker" class="composer-picker"><summary id="connection-status" class="hidden" role="status" aria-live="polite"></summary><div id="connection-detail" class="composer-menu"></div></details>
             <button id="send-btn" type="button">Send</button>
           </div>
-          <div id="emoji-panel" class="hidden"></div>
+          <div id="emoji-panel" class="hidden" role="group" aria-label="常用表情"></div>
         </div>
         <div id="lightbox" class="hidden">
           <img id="lightbox-img" src="" alt="Preview">

@@ -364,10 +364,10 @@ body.mode-chat #emoji-btn:hover {
   bottom: calc(100% + 8px);
   left: 12px;
   width: 320px;
-  max-height: 224px;
+  max-height: min(224px, 48vh);
   overflow-y: auto;
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(32px, 1fr));
   gap: 2px;
   padding: 8px;
   background: var(--vscode-editorWidget-background, #252526);
@@ -378,6 +378,7 @@ body.mode-chat #emoji-btn:hover {
 }
 
 #emoji-panel .emoji {
+  border: 0; background: transparent; color: inherit; min-height: 32px;
   font-size: 20px;
   line-height: 1;
   text-align: center;
@@ -386,7 +387,7 @@ body.mode-chat #emoji-btn:hover {
   cursor: pointer;
 }
 
-#emoji-panel .emoji:hover {
+#emoji-panel .emoji:focus-visible, #emoji-panel .emoji:hover {
   background: var(--vscode-list-hoverBackground, #2a2d2e);
 }
 
