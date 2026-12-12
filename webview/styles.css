@@ -1051,3 +1051,12 @@ body:is(.mode-chat, .mode-log, .mode-git) #send-btn { min-width: 76px; white-spa
   .composer-actions { gap: 2px; }
   #recipient-picker > summary { max-width: 82px; }
 }
+
+#emoji-panel:has(#sticker-browser:not(.hidden)) { max-height: min(408px, 60vh); }
+#sticker-source { width: 100%; margin-bottom: 5px; padding: 4px; color: inherit; border: 0;
+  background: var(--vscode-dropdown-background, #333); }
+#sticker-results.commons { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#sticker-results.commons button { width: 100%; }
+#sticker-results.commons img { height: 64px; }
+#sticker-results .sticker-credit { background: transparent; font-size: 11px;
+  overflow-wrap: anywhere; white-space: normal; color: var(--vscode-textLink-foreground, #75beff); }

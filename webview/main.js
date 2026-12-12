@@ -8,6 +8,8 @@
   const emojiGrid = document.getElementById('emoji-grid');
   const stickerToggle = document.getElementById('sticker-toggle');
   const stickerBrowser = document.getElementById('sticker-browser');
+  const stickerSource = document.getElementById('sticker-source');
+  const stickerHint = document.getElementById('sticker-hint');
   const stickerQuery = document.getElementById('sticker-query');
   const stickerResults = document.getElementById('sticker-results');
   const stickerStatus = document.getElementById('sticker-status');
@@ -2330,6 +2332,10 @@
     stickerResults.replaceChildren();
     stickerQuery.value = '';
     stickerStatus.textContent = '';
+    stickerHint.textContent = stickerSource.value === 'commons'
+      ? '仅 CC0 静态图 · 向 Commons 提交关键词（猫 → cat 等）'
+      : 'Microsoft Fluent Emoji · MIT · 精选 36 张';
+    stickerQuery.placeholder = stickerSource.value === 'commons' ? '猫、企鹅、robot…' : '开心、猫、点赞…';
     stickerToggle.textContent = open ? '‹ 返回常用表情' : '在线表情包';
     stickerToggle.setAttribute('aria-expanded', String(open));
     stickerBrowser.classList.toggle('hidden', !open);
@@ -2344,13 +2350,19 @@
     else focusEmoji(0);
   });
 
+  stickerSource.addEventListener('change', () => {
+    showStickers(true);
+    stickerQuery.focus();
+  });
+
   function searchStickers() {
     const query = stickerQuery.value.trim();
     if (!query || query.length > 40 || emojiBtn.disabled || stickerBrowser.classList.contains('hidden')) return;
     stickerRequest = crypto.randomUUID();
     stickerResults.replaceChildren();
     stickerStatus.textContent = '正在加载…';
-    vscode.postMessage({ command: 'searchStickers', query, requestId: stickerRequest });
+    vscode.postMessage({ command: stickerSource.value === 'commons' ? 'searchCommons' : 'searchStickers',
+      query, requestId: stickerRequest });
   }
 
   stickerQuery.addEventListener('input', () => {
@@ -2373,6 +2385,8 @@
 
   function receiveStickers(message) {
     if (!stickerRequest || message.requestId !== stickerRequest || emojiBtn.disabled) return;
+    const commons = stickerSource.value === 'commons';
+    stickerResults.classList.toggle('commons', commons);
     const items = message.stickers || [];
     stickerStatus.textContent = message.error || (items.length ? '' : '未找到，试试“开心”或“猫”。');
     for (const item of items) {
@@ -2383,17 +2397,58 @@
       img.alt = item.title;
       img.src = 'data:image/png;base64,' + item.image;
       button.appendChild(img);
+      let file;
+      if (commons) {
+        if (!Number.isSafeInteger(item.pageId) || !item.author) continue;
+        button.disabled = true;
+        button.setAttribute('aria-label', '添加到草稿 ' + item.title);
+        // Decode and re-encode pixels only, dropping metadata and any extra chunks.
+        img.decode().then(() => {
+          if (message.requestId !== stickerRequest) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          if (!canvas.width || !canvas.height || canvas.width > 512 || canvas.height > 512) throw new Error();
+          canvas.getContext('2d').drawImage(img, 0, 0);
+          canvas.toBlob(blob => {
+            if (message.requestId !== stickerRequest) return;
+            if (!blob || blob.size > 2 * 1024 * 1024) {
+              stickerStatus.textContent = '图片处理失败，请选其他图片。';
+              return;
+            }
+            file = new File([blob], 'Commons-' + item.pageId + '.png', { type: 'image/png' });
+            button.disabled = false;
+          }, 'image/png');
+        }).catch(() => {
+          if (message.requestId === stickerRequest) stickerStatus.textContent = '图片解码失败，请选其他图片。';
+        });
+      }
       button.addEventListener('click', () => {
         if (message.requestId !== stickerRequest || emojiBtn.disabled) return;
         if (pendingImage || pendingFile || pendingImageRead || activeFileSelection || activeSend) {
           stickerStatus.textContent = '请先处理已有附件或发送状态。';
           return;
         }
-        const bytes = Uint8Array.from(atob(item.image), c => c.charCodeAt(0));
+        if (!commons) {
+          const bytes = Uint8Array.from(atob(item.image), c => c.charCodeAt(0));
+          file = new File([bytes], 'Fluent-' + item.title + '.png', { type: 'image/png' });
+        }
+        if (!file) return;
         closeEmojiPanel();
-        stageAttachment(new File([bytes], 'Fluent-' + item.title + '.png', { type: 'image/png' }));
+        stageAttachment(file);
       });
-      stickerResults.appendChild(button);
+      if (commons) {
+        const card = document.createElement('div');
+        const credit = document.createElement('button');
+        credit.type = 'button';
+        credit.className = 'sticker-credit';
+        credit.textContent = item.author + ' · CC0 ↗';
+        credit.title = item.title + ' — ' + item.author + ' · Wikimedia Commons · CC0';
+        credit.addEventListener('click', () => openExternal('https://commons.wikimedia.org/?curid=' + item.pageId));
+        card.appendChild(button);
+        card.appendChild(credit);
+        stickerResults.appendChild(card);
+      } else stickerResults.appendChild(button);
     }
   }
 
