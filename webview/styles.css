@@ -770,7 +770,7 @@ body.mode-git #emoji-btn:hover {
 /* Shared composer and reading controls in all display modes. */
 #input-bar { flex-shrink: 0; align-items: flex-end; }
 #quote-bar { position: static; flex-basis: 100%; min-width: 0; }
-#text-input { min-width: 0; resize: none; max-height: 160px; line-height: 1.4; font-family: inherit; }
+#text-input { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; max-height: 160px; line-height: 1.4; font-family: inherit; }
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 button:disabled { opacity: 0.55; cursor: default !important; }
 button:focus-visible, #text-input:focus-visible {
@@ -979,9 +979,6 @@ body:is(.mode-chat, .mode-log, .mode-git) #send-btn { padding: 4px 12px; min-hei
 #recipient-picker .recipient-bar { padding: 2px; }
 body.mode-log .quote-action, body.mode-git .quote-action { border: 0; border-radius: 3px; padding: 2px 5px; margin-left: 5px; color: inherit; background: var(--vscode-button-secondaryBackground, #3a3d41); cursor: pointer; }
 button.quote-inline { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; }
-body.mode-git .message { overflow-x: auto; white-space: nowrap; }
-body.mode-git .message { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background, #555) transparent; }
-body.mode-git .message .msg-text { white-space: nowrap; overflow-wrap: normal; }
 body.mode-git .message-part[data-type="1"] { display: inline; margin: 0; }
 body.mode-log .quote-action, body.mode-git .quote-action { opacity: 0; }
 body.mode-log .message:hover .quote-action, body.mode-git .message:hover .quote-action,
@@ -999,10 +996,8 @@ body.mode-chat .message:hover .quote-action, body.mode-chat .message:focus-withi
 @media (hover: none) { body.mode-chat .message .quote-action { opacity: 1; } }
 
 /* Compact log rows: timestamps and multipart text share the first baseline. */
-body.mode-log .message { overflow-x: auto; white-space: nowrap; scrollbar-width: thin; }
 body.mode-log .message .timestamp, body.mode-git .message .timestamp { white-space: nowrap; }
 body.mode-log .message-part[data-type="1"] { display: inline; margin: 0; }
-body.mode-log .message .msg-text { white-space: pre; overflow-wrap: normal; }
 body.mode-log .message-part[data-type="1"] + .message-part[data-type="1"],
 body.mode-git .message-part[data-type="1"] + .message-part[data-type="1"] { margin-left: .5em; }
 
