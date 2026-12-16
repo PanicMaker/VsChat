@@ -327,3 +327,20 @@ test('QR confirmation cannot silently reuse an earlier login credential', async 
   assert.equal(await client.pollQrStatus('mock-qr'), true);
   assert.equal(calls, 2); assert.equal(client.botToken, 'new-credential');
 });
+
+test('WeChat image timing counts existing platform attempts and does not invent a merge step', async t => {
+  const { client, inbound, file, state } = await setup(t);
+  await inbound('Alice');
+  const target = await client.captureSendTarget(recipientId(ref('Alice')));
+  let count = 0;
+  state.send = () => ++count === 1 ? { ret: -2, errmsg: 'rate limit' } : { message_id: 'ok' };
+  const { SendTiming } = require('../src/send-timing.ts');
+  const timing = new SendTiming('fixture', performance.now());
+  await timing.run(() => client.sendImage(file, target));
+  timing.finish('sent');
+  const line = require('./runtime.cjs').outputLines.findLast(l => l.includes('[Send timing]'));
+  const { stagesMs, platformCalls } = JSON.parse(line.split('[Send timing] ')[1]);
+  assert.equal(platformCalls, 2);
+  for (const phase of ['uploadPrep', 'upload', 'platform', 'afterResponse']) assert.ok(stagesMs[phase] >= 0);
+  assert.equal(stagesMs.merge, undefined);
+});

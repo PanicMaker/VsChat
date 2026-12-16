@@ -71,6 +71,7 @@ export interface FileDraft {
 
 // Message from WebView to extension host
 export interface WebViewOutbound {
+  timing?: unknown;
   command: string;
   recipientId?: string;
   selectionId?: string;
@@ -100,6 +101,7 @@ export interface WebViewOutbound {
 
 // Message from extension host to WebView
 export interface WebViewInbound {
+  stickers?: import('./online-stickers').Sticker[];
   command: string;
   connectionHealth?: ConnectionHealth;
   recipientId?: string;

@@ -1,3 +1,4 @@
+import { sendPhase } from './send-timing';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -965,6 +966,7 @@ export class QqBotClient extends vscode.Disposable {
 
   private async uploadMedia(openId: string, file: Buffer, fileName: string, fileType: 1 | 4, operationId: string, target?: SendTarget): Promise<string> {
     const userPath = `/v2/users/${encodeURIComponent(openId)}`;
+    sendPhase('uploadPrep');
     const prepared = await this.requestApi<UploadPrepareResponse>(`${userPath}/upload_prepare`, {
       method: 'POST',
       signal: AbortSignal.timeout(FILE_REQUEST_TIMEOUT_MS),
@@ -1027,6 +1029,7 @@ export class QqBotClient extends vscode.Disposable {
         }
       }
     }
+    sendPhase('upload');
     for (const [offset, part] of parts.entries()) {
       const start = offset * defaultBlockSize;
       const chunk = file.subarray(start, Math.min(start + defaultBlockSize, file.length));
@@ -1040,6 +1043,7 @@ export class QqBotClient extends vscode.Disposable {
       }, FILE_REQUEST_TIMEOUT_MS, target);
     }
 
+    sendPhase('merge');
     const media = await this.requestApi<MediaUploadResponse>(`${userPath}/files`, {
       method: 'POST',
       signal: AbortSignal.timeout(FILE_REQUEST_TIMEOUT_MS),
@@ -1048,6 +1052,7 @@ export class QqBotClient extends vscode.Disposable {
     const fileInfo = media.file_info;
     if (typeof fileInfo !== 'string' || !fileInfo.trim()) throw new Error('QQ 媒体合并未返回 file_info');
     log.info('[QQ Media] upload merged', { operationId });
+    sendPhase('transportPrep');
     return fileInfo;
   }
 
@@ -1081,6 +1086,7 @@ export class QqBotClient extends vscode.Disposable {
     await this.assertTargetAccount(target);
     let response: SendMessageResponse;
     try {
+      sendPhase('platform');
       response = await this.requestApi<SendMessageResponse>(
         `/v2/users/${encodeURIComponent(openId)}/messages`,
         { method: 'POST', body: JSON.stringify(body), ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) }, true, target
@@ -1089,6 +1095,7 @@ export class QqBotClient extends vscode.Disposable {
       if (error instanceof QqBotError && error.definitelyRejected) throw new FileSendError(error.message);
       throw error;
     }
+    sendPhase('afterResponse');
     if (requireMessageId && !response.id) throw new Error('QQ 消息接口未返回消息 ID，无法确认已送达');
     return response;
   }

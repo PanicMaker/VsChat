@@ -5,6 +5,13 @@
   const sendBtn = document.getElementById('send-btn');
   const emojiBtn = document.getElementById('emoji-btn');
   const emojiPanel = document.getElementById('emoji-panel');
+  const emojiGrid = document.getElementById('emoji-grid');
+  const stickerToggle = document.getElementById('sticker-toggle');
+  const stickerBrowser = document.getElementById('sticker-browser');
+  const stickerQuery = document.getElementById('sticker-query');
+  const stickerResults = document.getElementById('sticker-results');
+  const stickerStatus = document.getElementById('sticker-status');
+  let stickerRequest = null;
   const attachBtn = document.getElementById('attach-btn');
   const fileDraftBar = document.getElementById('file-draft');
   const fileDraftName = document.getElementById('file-draft-name');
@@ -173,7 +180,7 @@
     document.body.className = `mode-${mode}${searchOpen ? ' search-open' : ''}${dataOpen ? ' data-open' : ''}`;
     textInput.placeholder = MODE_PLACEHOLDERS[mode];
     sendBtn.textContent = activeSend?.status === 'sending' ? '发送中…' : MODE_SEND_LABELS[mode];
-    emojiPanel?.classList.add('hidden');
+    closeEmojiPanel();
     updateQuoteBar();
     persistDraft();
     resizeInput();
@@ -259,6 +266,7 @@
     attachBtn.disabled = locked || Boolean(activeFileSelection) || Boolean(pendingImageRead);
     fileDraftCancel.disabled = locked;
     emojiBtn.disabled = locked;
+    if (locked) closeEmojiPanel();
     quoteCancel.disabled = locked;
     document.getElementById('paste-cancel').disabled = locked;
     sendBtn.disabled = locked || !recipientCanSend() || Boolean(activeSend) || Boolean(activeFileSelection) || Boolean(pendingImageRead)
@@ -302,6 +310,7 @@
   }
 
   function loadCurrentDraft() {
+    closeEmojiPanel();
     const draft = drafts[currentDraftKey()] || {};
     textInput.value = typeof draft.text === 'string' ? draft.text : '';
     quoteTarget = draft.quote || null;
@@ -1907,6 +1916,10 @@
       && Number.isFinite(pendingFile.size) && pendingFile.size >= 0 && pendingFile.size <= fileLimit());
   }
 
+  function attachmentLabel() {
+    return ({ sending: '发送中…', failed: '发送失败，草稿已保留', uncertain: '发送结果待确认' })[activeSend.status];
+  }
+
   function showFileDraft() {
     fileDraftBar.classList.toggle('hidden', !pendingFile);
     if (!pendingFile) {
@@ -1919,6 +1932,7 @@
       : !pendingFile.valid ? `${pendingFile.error || '文件草稿已失效'}，请重新选择`
       : !fileCapabilities.canSend ? fileCapabilities.reason || '当前通道不支持发送文件'
       : pendingFile.size > fileLimit() ? `文件超过 ${fileLimitLabel()} 限额，请重新选择`
+      : activeSend?.kind === 'file' && activeSend.fileId === pendingFile.fileId ? attachmentLabel()
       : '待发送 · 文字将保留';
   }
 
@@ -2015,13 +2029,18 @@
     updateComposer();
   }
 
+  function updateImageLabel() {
+    const label = activeSend?.kind === 'image' && activeSend.imageId === pendingImage.id ? attachmentLabel() : '';
+    status.textContent = `${pendingImage.fileName} · ${label || '待发送'}`;
+    status.title = `${sendShortcut === 'ctrlEnter' ? 'Ctrl/Cmd+Enter' : 'Enter'} 发送；文字和引用保留为独立草稿`;
+  }
+
   function showImageDraft() {
     if (pendingImage?.imageData) {
       draftBar.classList.remove('hidden');
       preview.src = pendingImage.imageData;
       preview.classList.remove('hidden');
-      status.textContent = `${pendingImage.fileName} · 待发送`;
-      status.title = `${sendShortcut === 'ctrlEnter' ? 'Ctrl/Cmd+Enter' : 'Enter'} 发送；文字和引用保留为独立草稿`;
+      updateImageLabel();
       return;
     }
     draftBar.classList.add('hidden');
@@ -2111,7 +2130,27 @@
     reader.readAsDataURL(file.type === imageMime(file) ? file : file.slice(0, file.size, imageMime(file)));
   }
 
+  // Keep timings out of persisted drafts. Measure the bridge round trip to
+  // the first host acknowledgement, never subtract clocks across Remote SSH.
+  const sendTimings = new Map();
+  let shortcutStartedAt;
+  function reportClientTiming({ requestId, sendStatus }) {
+    const attempt = sendTimings.get(requestId);
+    if (!attempt) return;
+    const now = performance.now();
+    if (sendStatus === 'sending') {
+      if (attempt.metrics.ackRoundTripMs !== undefined) return;
+      attempt.metrics.ackRoundTripMs = now - attempt.postStart;
+    } else if (['sent', 'failed', 'uncertain'].includes(sendStatus)) {
+      attempt.metrics.resultMs = now - attempt.start;
+      sendTimings.delete(requestId);
+    } else return;
+    // Diagnostics must not interrupt draft recovery or normal status handling.
+    try { vscode.postMessage({ command: 'clientSendTiming', requestId, timing: { ...attempt.metrics } }); } catch {}
+  }
+
   function sendDraft() {
+    const start = shortcutStartedAt ?? performance.now();
     if (!currentChannel || !recipientCanSend() || activeSend || activeFileSelection || pendingImageRead) return;
     const scope = viewScope();
     const requestId = crypto.randomUUID();
@@ -2131,9 +2170,24 @@
       payload = { command: 'sendMessage', text, replyTo: quoteTarget || undefined };
     }
     activeSend = { ...activeSend, ...scope };
+    const draftStart = performance.now();
     persistDraft();
+    const draftMs = performance.now() - draftStart;
     updateComposer();
+    if (activeSend.kind === 'image') updateImageLabel();
+    const metrics = { draftMs, busyDomMs: performance.now() - start };
+    // A frame callback is a rendering opportunity, not proof of screen paint.
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      if (!document.hidden && activeSend?.requestId === requestId && activeSend.status === 'sending') {
+        metrics.busyFrameMs = performance.now() - start;
+      }
+    });
+    if (sendTimings.size >= 64) sendTimings.delete(sendTimings.keys().next().value);
+    const postStart = performance.now();
+    metrics.postStartMs = postStart - start;
+    sendTimings.set(requestId, { start, postStart, metrics });
     postScoped({ ...payload, requestId }, scope);
+    metrics.postSyncMs = performance.now() - postStart;
   }
 
   sendBtn.addEventListener('click', sendDraft);
@@ -2180,6 +2234,8 @@
     } else if (['sending', 'failed', 'uncertain'].includes(message.sendStatus)) {
       activeSend.status = message.sendStatus;
       activeSend.error = message.error || message.warning;
+      if (pendingImage?.imageData && !pendingImageRead && activeSend.kind === 'image'
+          && activeSend.imageId === pendingImage.id) updateImageLabel();
     }
     persistDraft();
     updateComposer();
@@ -2216,12 +2272,16 @@
   });
 
   textInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const keyStart = performance.now();
     const shortcutMatches = sendShortcut === 'ctrlEnter'
       ? (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey
       : !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
-    if (e.key === 'Enter' && shortcutMatches && !e.isComposing && e.keyCode !== 229) {
+    if (shortcutMatches && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      sendBtn.click();
+      if (e.repeat) return;
+      shortcutStartedAt = keyStart;
+      try { sendBtn.click(); } finally { shortcutStartedAt = undefined; }
     }
   });
 
@@ -2250,37 +2310,159 @@
     '👍', '👎', '👏', '🙏', '🤝', '💪', '✌️', '🤞',
     '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '💯',
     '🎉', '🎊', '🎂', '🌹', '🌸', '⭐', '🔥', '✨',
+    '👍🏽', '🫶', '🥰', '🥹', '🤗', '👀', '👩‍💻', '👨‍💻',
     '☀️', '🌈', '🍎', '🍺', '☕', '🐶', '🐱', '🐼',
   ];
 
-  emojiPanel.innerHTML = EMOJIS.map((e) => `<span class="emoji">${e}</span>`).join('');
+  const emojiCells = EMOJIS.map((emoji, index) => {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'emoji';
+    cell.textContent = emoji;
+    cell.tabIndex = -1;
+    cell.addEventListener('click', () => {
+      if (emojiBtn.disabled || emojiPanel.classList.contains('hidden')) return;
+      closeEmojiPanel();
+      insertEmoji(emoji);
+    });
+    cell.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) {
+        if (event.key === 'Enter') event.preventDefault();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeEmojiPanel();
+        textInput.focus();
+        return;
+      }
+      const firstTop = emojiCells[0].offsetTop;
+      const secondRow = emojiCells.findIndex(item => item.offsetTop !== firstTop);
+      const columns = secondRow > 0 ? secondRow : emojiCells.length;
+      const next = { ArrowLeft: index - 1, ArrowRight: index + 1,
+        ArrowUp: index - columns, ArrowDown: index + columns, Home: 0, End: EMOJIS.length - 1 }[event.key];
+      if (typeof next !== 'number') return;
+      event.preventDefault();
+      focusEmoji(Math.max(0, Math.min(next, EMOJIS.length - 1)));
+    });
+    emojiGrid.appendChild(cell);
+    return cell;
+  });
+
+  function focusEmoji(index) {
+    emojiCells.forEach((cell, i) => { cell.tabIndex = i === index ? 0 : -1; });
+    emojiCells[index].focus();
+  }
 
   function insertEmoji(emoji) {
     if (!currentChannel || !recipientCanEdit() || activeSend?.status === 'sending') return;
-    const start = textInput.selectionStart ?? textInput.value.length;
-    const end = textInput.selectionEnd ?? textInput.value.length;
-    textInput.value = textInput.value.slice(0, start) + emoji + textInput.value.slice(end);
+    const value = textInput.value;
+    let start = textInput.selectionStart ?? value.length;
+    let end = textInput.selectionEnd ?? start;
+    // A programmatic selection can bisect a surrogate pair or a joined emoji.
+    if (value && typeof Intl.Segmenter === 'function') {
+      const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value);
+      const collapsed = start === end;
+      const first = segments.containing(start);
+      const last = segments.containing(end);
+      if (last && last.index < end) end = last.index + last.segment.length;
+      start = collapsed ? end : first?.index ?? start;
+    }
+    textInput.value = value.slice(0, start) + emoji + value.slice(end);
     textInput.focus();
-    const pos = start + emoji.length;
-    textInput.setSelectionRange(pos, pos);
+    textInput.setSelectionRange(start + emoji.length, start + emoji.length);
     resizeInput();
     persistDraft();
+    updateComposer();
+  }
+
+  function showStickers(open) {
+    stickerRequest = null;
+    stickerResults.replaceChildren();
+    stickerQuery.value = '';
+    stickerStatus.textContent = '';
+    stickerToggle.textContent = open ? '‹ 返回常用表情' : '在线表情包';
+    stickerToggle.setAttribute('aria-expanded', String(open));
+    stickerBrowser.classList.toggle('hidden', !open);
+    emojiGrid.classList.toggle('hidden', open);
+    emojiPanel.scrollTop = 0;
+  }
+
+  stickerToggle.addEventListener('click', () => {
+    const open = stickerBrowser.classList.contains('hidden');
+    showStickers(open);
+    if (open) stickerQuery.focus();
+    else focusEmoji(0);
+  });
+
+  function searchStickers() {
+    const query = stickerQuery.value.trim();
+    if (!query || query.length > 40 || emojiBtn.disabled || stickerBrowser.classList.contains('hidden')) return;
+    stickerRequest = crypto.randomUUID();
+    stickerResults.replaceChildren();
+    stickerStatus.textContent = '正在加载…';
+    vscode.postMessage({ command: 'searchStickers', query, requestId: stickerRequest });
+  }
+
+  stickerQuery.addEventListener('input', () => {
+    stickerRequest = null;
+    stickerResults.replaceChildren();
+    stickerStatus.textContent = '';
+  });
+  document.getElementById('sticker-submit').addEventListener('click', searchStickers);
+  stickerQuery.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) searchStickers();
+  });
+  emojiPanel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    closeEmojiPanel();
+    textInput.focus();
+  });
+
+  function receiveStickers(message) {
+    if (!stickerRequest || message.requestId !== stickerRequest || emojiBtn.disabled) return;
+    const items = message.stickers || [];
+    stickerStatus.textContent = message.error || (items.length ? '' : '未找到，试试“开心”或“猫”。');
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = item.title;
+      const img = document.createElement('img');
+      img.alt = item.title;
+      img.src = 'data:image/png;base64,' + item.image;
+      button.appendChild(img);
+      button.addEventListener('click', () => {
+        if (message.requestId !== stickerRequest || emojiBtn.disabled) return;
+        if (pendingImage || pendingFile || pendingImageRead || activeFileSelection || activeSend) {
+          stickerStatus.textContent = '请先处理已有附件或发送状态。';
+          return;
+        }
+        const bytes = Uint8Array.from(atob(item.image), c => c.charCodeAt(0));
+        closeEmojiPanel();
+        stageAttachment(new File([bytes], 'Fluent-' + item.title + '.png', { type: 'image/png' }));
+      });
+      stickerResults.appendChild(button);
+    }
   }
 
   function closeEmojiPanel() {
+    showStickers(false);
     emojiPanel.classList.add('hidden');
+    emojiBtn.setAttribute('aria-expanded', 'false');
   }
 
-  emojiBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    emojiPanel.classList.toggle('hidden');
+  emojiBtn.addEventListener('click', () => {
+    if (!emojiPanel.classList.contains('hidden')) return closeEmojiPanel();
+    emojiPanel.classList.remove('hidden');
+    emojiBtn.setAttribute('aria-expanded', 'true');
+    focusEmoji(0);
   });
 
-  emojiPanel.addEventListener('click', (e) => {
-    const cell = e.target.closest('.emoji');
-    if (!cell) return;
-    insertEmoji(cell.textContent);
-    closeEmojiPanel();
+  emojiPanel.addEventListener('focusout', event => {
+    if (event.relatedTarget !== emojiBtn && !emojiPanel.contains(event.relatedTarget)) closeEmojiPanel();
   });
 
   document.addEventListener('click', (e) => {
@@ -2539,7 +2721,12 @@
         restoreDraft(message.channel);
         break;
 
+      case 'stickerResults':
+        receiveStickers(message);
+        break;
+
       case 'sendStatus':
+        reportClientTiming(message);
         receiveSendStatus(message);
         break;
 

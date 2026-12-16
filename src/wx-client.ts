@@ -1,3 +1,4 @@
+import { sendPhase } from './send-timing';
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -985,10 +986,12 @@ export class WxClient extends vscode.Disposable {
       hasContextToken: Boolean(contextToken),
       hasReference: Boolean(replyTo?.messageId),
     });
+    sendPhase('platform');
     const resp = await this.request<SendMessageResponse>('/ilink/bot/sendmessage', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    sendPhase('afterResponse');
     log.info('[WX Send] text response', {
       messageId: msgId,
       responseMessageId: resp?.message_id,
@@ -1068,12 +1071,14 @@ export class WxClient extends vscode.Disposable {
 
     let response: SendMessageResponse;
     try {
+      sendPhase('platform');
       response = await this.request<SendMessageResponse>('/ilink/bot/sendmessage', {
         method: 'POST', body: JSON.stringify(prepared.payload), signal: AbortSignal.timeout(30_000),
       });
     } catch {
       throw new Error('文件发送结果尚未确认，请先确认对方是否收到，避免重复发送。');
     }
+    sendPhase('afterResponse');
     if ((typeof response?.ret === 'number' && response.ret !== 0)
         || (typeof response?.errcode === 'number' && response.errcode !== 0)) {
       log.warn('[WX File] message rejected', { ret: response.ret, errcode: response.errcode });
@@ -1129,6 +1134,7 @@ export class WxClient extends vscode.Disposable {
     const md5 = crypto.createHash('md5').update(fileData).digest('hex');
     let upload: GetUploadUrlResponse;
     try {
+      sendPhase('uploadPrep');
       upload = await this.request<GetUploadUrlResponse>('/ilink/bot/getuploadurl', {
         method: 'POST', signal: AbortSignal.timeout(30_000),
         body: JSON.stringify({
@@ -1158,10 +1164,12 @@ export class WxClient extends vscode.Disposable {
     try {
       this.assertSendSession(target);
       const ciphertext = this.aesEncrypt(fileData, aesKey);
+      sendPhase('upload');
       const response = await fetch(uploadUrl, {
         method: 'POST', body: ciphertext, headers: { 'Content-Type': 'application/octet-stream' },
         dispatcher: this.getProxyAgent(), redirect: 'error', signal: AbortSignal.timeout(30_000),
       } as RequestInit);
+      sendPhase('transportPrep');
       try {
         const value = response.headers.get('x-encrypted-param')?.trim();
         if (response.status !== 200 || !value) {
@@ -1247,6 +1255,7 @@ export class WxClient extends vscode.Disposable {
 
     // Get upload URL with proper parameters (matching official openclaw-weixin)
     this.assertSendSession(target);
+    sendPhase('uploadPrep');
     const uploadUrlRes = await this.request<{
       ret?: number;
       errcode?: number;
@@ -1291,12 +1300,14 @@ export class WxClient extends vscode.Disposable {
       proxy: Boolean(agent),
     });
     this.assertSendSession(target);
+    sendPhase('upload');
     const uploadResp = await fetch(uploadUrl, {
       method: 'POST',
       body: ciphertext,
       headers: { 'Content-Type': 'application/octet-stream' },
       dispatcher: agent,
     } as RequestInit);
+    sendPhase('transportPrep');
     if (!uploadResp.ok) {
       const body = await uploadResp.text().catch(() => '');
       log.error('[WX Media] CDN upload rejected', {
@@ -1352,10 +1363,12 @@ export class WxClient extends vscode.Disposable {
     };
 
     this.assertSendSession(target);
+    sendPhase('platform');
     const resp = await this.request<SendMessageResponse>('/ilink/bot/sendmessage', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    sendPhase('afterResponse');
     log.info('[WX Send] image response', {
       operationId,
       messageId: msgId,
