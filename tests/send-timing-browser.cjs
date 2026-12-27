@@ -58,12 +58,21 @@ async function run(browser, scenario, storage) {
   } } };
   await page.exposeFunction('bridge', async msg => {
     await delay(25);
+    if (scenario === "queue" && msg.command === "sendMessage") {
+      assert.equal(msg.recipientId, "demo");
+      await client.sendText(msg.text);
+      await provider.view.webview.postMessage({ command: "sendStatus", sendStatus: "sent",
+        requestId: msg.requestId, recipientId: msg.recipientId, selectionId: msg.selectionId });
+      return;
+    }
     await provider.handleWebViewMessage(msg);
   });
   await page.addInitScript(() => {
     window.acquireVsCodeApi = () => ({
       getState() {}, setState(value) { window.state = JSON.stringify(value); },
       postMessage(m) {
+        if (m.command === 'selectRecipient') window.selection = m.requestId;
+        if (m.command === 'sendMessage') (window.order ||= []).push(m.text);
         if (['sendMessage', 'sendImage', 'clientSendTiming'].includes(m.command)) window.bridge(m);
       },
     });
@@ -75,6 +84,31 @@ async function run(browser, scenario, storage) {
     ] }]) dispatchEvent(new MessageEvent('message', { data }));
   });
   const input = page.locator('#text-input');
+  if (scenario === 'queue') {
+    await page.evaluate(() => {
+      const emit = data => dispatchEvent(new MessageEvent('message', { data }));
+      emit({ command: 'recipients', recipients: [{ id: 'demo', label: 'Demo', canSend: true }] });
+      const select = document.querySelector('#recipient-select');
+      select.value = 'demo';
+      select.dispatchEvent(new Event('change'));
+      emit({ command: 'recipientSelected', recipientId: 'demo', requestId: window.selection, selectionId: window.selection });
+    });
+    for (const text of ['first', 'second', 'third']) {
+      await input.fill(text);
+      await input.press('Enter');
+      assert.equal(await input.inputValue(), '');
+    }
+    await input.fill('next draft');
+    await page.waitForFunction(() => document.querySelector('#outbox').children.length === 0);
+    await delay(90);
+    assert.equal(calls, 3);
+    assert.deepEqual(await page.evaluate(() => window.order), ['first', 'second', 'third']);
+    assert.equal(await input.inputValue(), 'next draft');
+    assert.deepEqual(errors, []);
+    console.log('queue passed');
+    await page.close();
+    return;
+  }
   const image = ['image', 'failed'].includes(scenario);
   if (image) {
     await input.evaluate(async el => {
@@ -123,7 +157,7 @@ async function run(browser, scenario, storage) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'vschat-timing-'));
   try {
-    for (const scenario of ['text', 'image', 'failed', 'unknown']) await run(browser, scenario, storage);
+    for (const scenario of ['text', 'image', 'failed', 'unknown', 'queue']) await run(browser, scenario, storage);
   } finally {
     await browser.close();
     fs.rmSync(storage, { recursive: true, force: true });

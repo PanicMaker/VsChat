@@ -159,6 +159,11 @@
   const pendingFileSelectionScopes = new Map();
 
   // Restore saved mode
+  const skipSendBtn = document.getElementById('skip-send');
+  const outbox = document.getElementById('outbox');
+  const maxWaiting = 20;
+
+  let draftFlush;
   const saved = vscode.getState() || {};
   const drafts = saved.drafts || {};
   const selectedRecipients = saved.selectedRecipients || {};
@@ -208,10 +213,12 @@
   }
 
   function saveState() {
+    clearTimeout(draftFlush);
+    draftFlush = undefined;
     vscode.setState({ mode: currentMode, drafts, selectedRecipients, recipientAliases });
   }
 
-  function persistDraft() {
+  function persistDraft(typing = false) {
     const key = currentDraftKey();
     if (key) {
       drafts[key] = {
@@ -221,8 +228,13 @@
         send: activeSend, lastSendLabel,
       };
     }
-    saveState();
+    // Coalesce keystrokes when setState must also serialize image data.
+    // Submits, selection changes and attachment changes always flush immediately.
+    if (typing && Object.values(drafts).some(d => d?.image?.imageData)) {
+      if (draftFlush === undefined) draftFlush = setTimeout(saveState, 120);
+    } else saveState();
   }
+  window.addEventListener('pagehide', saveState);
 
   function viewScope() {
     if (!recipientManaged) return {};
@@ -259,10 +271,28 @@
     textInput.style.height = Math.min(maxHeight, Math.max(32, textInput.scrollHeight + border)) + 'px';
   }
 
+  function renderOutbox() {
+    const rows = [];
+    if (activeSend?.detached) {
+      const labels = { sending: '发送中', failed: '失败', uncertain: '待确认', queued: '已暂停' };
+      for (const [index, item] of [activeSend, ...activeSend.waiting].entries()) {
+        const row = document.createElement('div');
+        row.textContent = (index ? '排队中' : labels[activeSend.status]) + ' · ' + item.text;
+        row.title = item.text;
+        rows.push(row);
+      }
+    }
+    outbox.replaceChildren(...rows);
+    outbox.classList.toggle('hidden', !rows.length);
+  }
+
   function updateComposer() {
     const busy = activeSend?.status === 'sending';
     const locked = !currentChannel || busy || !recipientCanEdit();
-    textInput.readOnly = locked;
+    const queueOpen = busy && activeSend.detached && activeSend.waiting.length < maxWaiting;
+    textInput.readOnly = locked && !(recipientManaged && recipientCanEdit() && (activeSend?.detached || busy));
+    skipSendBtn.classList.toggle('hidden', !activeSend?.detached || busy);
+    renderOutbox();
     attachBtn.disabled = locked || Boolean(activeFileSelection) || Boolean(pendingImageRead);
     fileDraftCancel.disabled = locked;
     emojiBtn.disabled = locked;
@@ -274,8 +304,9 @@
     const blockedReason = !recipientCanSend()
       ? recipients.find(option => option.id === selectedRecipientId)?.reason || '请先选择可发送的联系人' : '';
     const blockedHint = (pendingImage || pendingFile || textInput.value.trim()) ? blockedReason : '';
+    if (queueOpen && recipientCanSend() && textInput.value.trim()) sendBtn.disabled = false;
     sendStatusLabel.textContent = activeSend
-      ? ({ sending: '发送中…', failed: '发送失败，草稿已保留',
+      ? ({ queued: '队列已暂停，请确认收件人后继续', sending: '发送中…', failed: '发送失败，草稿已保留',
         uncertain: '发送结果待确认，请先检查对方是否收到；重发可能产生重复消息' }[activeSend.status]
         + (activeSend.error ? `：${activeSend.error}` : ''))
       : blockedHint || lastSendLabel;
@@ -289,6 +320,13 @@
     retrySendBtn.disabled = locked || !recipientCanSend() || Boolean(activeFileSelection) || Boolean(pendingImageRead)
       || Boolean(pendingFile && !canSendFile())
       || (!pendingFile && !pendingImage?.imageData && !textInput.value.trim());
+    if (activeSend?.detached) {
+      attachBtn.disabled = true;
+      retrySendBtn.disabled = locked || !recipientCanSend();
+      if (activeSend.status === 'queued') retrySendBtn.textContent = '继续发送';
+      if (queueOpen && textInput.value.trim()) sendBtn.textContent = '加入队列';
+      if (busy && !queueOpen) sendBtn.textContent = '队列已满';
+    }
     confirmSendBtn.disabled = !recipientCanEdit();
     fileCapabilityStatus.textContent = fileSelectionLabel;
     fileCapabilityStatus.classList.toggle('hidden', !fileCapabilityStatus.textContent);
@@ -328,7 +366,7 @@
     showImageDraft();
     resizeInput();
     updateComposer();
-    if (activeSend && (!recipientManaged || selectedRecipientId !== '__history__')) postScoped({ command: 'getSendStatus', requestId: activeSend.requestId });
+    if (activeSend && activeSend.status !== 'queued' && (!recipientManaged || selectedRecipientId !== '__history__')) postScoped({ command: 'getSendStatus', requestId: activeSend.requestId });
     if (pendingFile) postScoped({ command: 'getFileDraft', fileId: pendingFile.fileId, requestId: crypto.randomUUID() });
   }
 
@@ -1952,6 +1990,7 @@
   }
 
   function stageAttachment(file) {
+    if (activeSend?.detached) return;
     if (!currentChannel || !recipientCanEdit() || activeSend?.status === 'sending' || activeFileSelection || pendingImageRead) return;
     if (imageMime(file)) { stageImage(file); return; }
     if (!fileCapabilities.canSend || !file.size || file.size > fileLimit()) {
@@ -2098,6 +2137,7 @@
   }, true);
 
   function stageImage(file) {
+    if (activeSend?.detached) return;
     if (!currentChannel || !recipientCanEdit() || activeSend?.status === 'sending') return;
     const scope = viewScope();
     draftBar.classList.remove('hidden');
@@ -2149,9 +2189,36 @@
     try { vscode.postMessage({ command: 'clientSendTiming', requestId, timing: { ...attempt.metrics } }); } catch {}
   }
 
+  function nextQueued(sent) {
+    if (!sent.detached || !sent.waiting.length) return null;
+    const [next, ...waiting] = sent.waiting;
+    return { ...next, waiting, kind: 'text', detached: true, status: 'queued', recipientId: sent.recipientId };
+  }
+
+  function dispatchQueued() {
+    if (!activeSend?.detached || activeSend.status === 'sending' || !recipientCanSend()
+        || activeSend.recipientId !== selectedRecipientId) return;
+    const scope = viewScope();
+    if (!scope) return;
+    const requestId = crypto.randomUUID();
+    activeSend = { ...activeSend, ...scope, requestId, status: 'sending', error: undefined };
+    postAttempt({ command: 'sendMessage', text: activeSend.text, replyTo: activeSend.quote || undefined },
+      requestId, scope, performance.now());
+  }
+
   function sendDraft() {
     const start = shortcutStartedAt ?? performance.now();
-    if (!currentChannel || !recipientCanSend() || activeSend || activeFileSelection || pendingImageRead) return;
+    if (!currentChannel || !recipientCanSend() || activeFileSelection || pendingImageRead) return;
+    if (activeSend) {
+      if (!activeSend.detached || activeSend.status !== 'sending' || !textInput.value.trim()
+          || activeSend.recipientId !== selectedRecipientId || activeSend.waiting.length >= maxWaiting) return;
+      activeSend.waiting.push({ text: textInput.value, quote: quoteTarget });
+      textInput.value = '';
+      clearQuote();
+      resizeInput();
+      updateComposer();
+      return;
+    }
     const scope = viewScope();
     const requestId = crypto.randomUUID();
     let payload;
@@ -2170,6 +2237,18 @@
       payload = { command: 'sendMessage', text, replyTo: quoteTarget || undefined };
     }
     activeSend = { ...activeSend, ...scope };
+    if (recipientManaged && activeSend.kind === 'text') {
+      activeSend.detached = true;
+      activeSend.waiting = [];
+      textInput.value = '';
+      quoteTarget = null;
+      updateQuoteBar();
+      resizeInput();
+    }
+    postAttempt(payload, requestId, scope, start);
+  }
+
+  function postAttempt(payload, requestId, scope, start) {
     const draftStart = performance.now();
     persistDraft();
     const draftMs = performance.now() - draftStart;
@@ -2191,7 +2270,16 @@
   }
 
   sendBtn.addEventListener('click', sendDraft);
+  skipSendBtn.addEventListener('click', () => {
+    if (!activeSend?.detached || activeSend.status === 'sending' || !recipientCanEdit()
+        || activeSend.recipientId !== selectedRecipientId) return;
+    activeSend = nextQueued(activeSend);
+    lastSendLabel = '';
+    persistDraft();
+    updateComposer();
+  });
   retrySendBtn.addEventListener('click', () => {
+    if (activeSend?.detached) return dispatchQueued();
     if (!activeSend || activeSend.status === 'sending' || !recipientCanSend()
       || (recipientManaged && activeSend.recipientId !== selectedRecipientId)) return;
     if (activeFileSelection || pendingImageRead || (pendingFile && !canSendFile())
@@ -2212,6 +2300,7 @@
   });
 
   function receiveSendStatus(message) {
+    if (!message.requestId) return;
     if (recipientManaged && (message.recipientId !== selectedRecipientId || !activeSend
       || activeSend.requestId !== message.requestId)) {
       receiveBackgroundSendStatus(message);
@@ -2220,12 +2309,14 @@
     if (!activeSend || message.requestId !== activeSend.requestId) return;
     if (message.sendStatus === 'sent') {
       const sent = activeSend;
-      activeSend = null;
+      activeSend = nextQueued(sent);
+      if (activeSend && sent.selectionId === currentSelectionId && sent.status === 'sending'
+          && recipientCanSend() && viewScope()) return dispatchQueued();
       if (sent.kind === 'image') {
         if (pendingImage?.id === sent.imageId) clearImageDraft();
       } else if (sent.kind === 'file') {
         if (pendingFile?.fileId === sent.fileId) clearFileDraft(false);
-      } else if (textInput.value === sent.text && JSON.stringify(quoteTarget) === JSON.stringify(sent.quote)) {
+      } else if (!sent.detached && textInput.value === sent.text && JSON.stringify(quoteTarget) === JSON.stringify(sent.quote)) {
         textInput.value = '';
         clearQuote();
       }
@@ -2247,10 +2338,10 @@
       const sent = draft?.send;
       if (!sent || sent.requestId !== message.requestId || sent.recipientId !== message.recipientId) continue;
       if (message.sendStatus === 'sent') {
-        draft.send = null;
+        draft.send = nextQueued(sent);
         if (sent.kind === 'file' && draft.file?.fileId === sent.fileId) draft.file = null;
         else if (sent.kind === 'image' && draft.image?.id === sent.imageId) draft.image = null;
-        else if (sent.kind === 'text' && draft.text === sent.text
+        else if (!sent.detached && sent.kind === 'text' && draft.text === sent.text
           && JSON.stringify(draft.quote) === JSON.stringify(sent.quote)) {
           draft.text = '';
           draft.quote = null;
@@ -2267,7 +2358,7 @@
 
   textInput.addEventListener('input', () => {
     resizeInput();
-    persistDraft();
+    persistDraft(true);
     updateComposer();
   });
 

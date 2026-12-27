@@ -866,9 +866,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         </div>
         </div>
         <button id="new-messages" class="hidden" type="button" aria-live="polite"></button>
+        <div id="outbox" class="hidden" role="status" aria-live="polite"></div>
         <div id="send-feedback" class="hidden">
           <span id="send-status" role="status" aria-live="polite"></span>
           <button id="retry-send" class="hidden" type="button">重试发送</button>
+          <button id="skip-send" class="hidden" type="button">移除此条</button>
           <button id="confirm-send" class="hidden" type="button">已确认对方收到</button>
         </div>
         <div id="input-bar">

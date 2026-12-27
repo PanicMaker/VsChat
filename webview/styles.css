@@ -1046,3 +1046,6 @@ body:is(.mode-chat, .mode-log, .mode-git) #send-btn { min-width: 76px; white-spa
   .composer-actions { gap: 2px; }
   #recipient-picker > summary { max-width: 82px; }
 }
+
+#outbox { flex: none; max-height: 5em; overflow-y: auto; padding: 3px 10px; color: var(--vscode-descriptionForeground); }
+#outbox > div { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }

@@ -2025,7 +2025,9 @@ test('late send failures stay with the original contact and explicit retry uses 
   assert.equal(ui.element('send-feedback').classList.contains('hidden'), true);
   assert.equal(sends(ui).length, 1);
   const aliceAgain = chooseRecipient(ui, 'alice');
-  assert.equal(ui.element('text-input').value, 'Alice pending');
+  assert.equal(ui.element('text-input').value, '');
+  assert.equal(recipientDraft(ui, 'alice').send.text, 'Alice pending');
+  assert.ok(ui.element('outbox').children[0].textContent.includes('Alice pending'));
   assert.match(ui.element('send-status').textContent, /发送结果待确认.*unknown delivery/);
   const statusRequest = ui.outbound.filter(msg => msg.command === 'getSendStatus').at(-1);
   assert.equal(statusRequest.requestId, first.requestId);
@@ -2137,7 +2139,9 @@ test('recreation restores only a previously selected contact and queries its ori
   assert.equal(restoreSelection.recipientId, 'alice');
   assert.notEqual(restoreSelection.requestId, alice.selectionId);
   acknowledgeRecipient(recreated, restoreSelection);
-  assert.equal(recreated.element('text-input').value, 'pending through reload');
+  assert.equal(recreated.element('text-input').value, '');
+  assert.equal(recipientDraft(recreated, 'alice').send.text, 'pending through reload');
+  assert.ok(recreated.element('outbox').children[0].textContent.includes('pending through reload'));
   assert.equal(sends(recreated).length, 0);
   assert.equal(recreated.outbound.filter(msg => msg.command === 'getSendStatus').at(-1).requestId, request.requestId);
   recreated.receive({ command: 'sendStatus', requestId: request.requestId, sendStatus: 'sent', ...alice });
@@ -2730,4 +2734,84 @@ test('file feedback does not attribute a failed attempt to a replacement attachm
   assert.match(fileStatusText(ui), /发送失败/);
   selectFileDraft(ui, 'second');
   assert.match(fileStatusText(ui), /待发送/);
+});
+
+function queueFixture() {
+  const ui = webview();
+  manageRecipients(ui);
+  const scope = chooseRecipient(ui, 'alice');
+  const submit = text => {
+    writeDraft(ui, text);
+    ui.element('text-input').events.keydown({ key: 'Enter', preventDefault() {} });
+  };
+  const result = (index, sendStatus) => ui.receive({ command: 'sendStatus', ...scope,
+    requestId: sends(ui)[index].requestId, sendStatus });
+  return { ui, submit, result };
+}
+
+test('Enter queues immutable text in order, ignores duplicates and preserves identical new drafts', () => {
+  const { ui, submit, result } = queueFixture();
+  submit('one');
+  assert.equal(ui.element('text-input').readOnly, false);
+  submit('two');
+  submit('three');
+  writeDraft(ui, 'three');
+  assert.equal(sends(ui).length, 1);
+  result(0, 'sent');
+  result(0, 'sent');
+  assert.equal(sends(ui).length, 2);
+  result(1, 'sent');
+  result(2, 'sent');
+  assert.deepEqual(sends(ui).map(m => m.text), ['one', 'two', 'three']);
+  assert.equal(ui.element('text-input').value, 'three');
+});
+
+test('failed queue pauses, explicit retry sends original, unknown never automatically retries', () => {
+  const { ui, submit, result } = queueFixture();
+  submit('one'); submit('two');
+  result(0, 'failed');
+  submit('new');
+  assert.equal(sends(ui).length, 1);
+  ui.element('retry-send').click();
+  assert.equal(sends(ui)[1].text, 'one');
+  assert.notEqual(sends(ui)[1].requestId, sends(ui)[0].requestId);
+  result(1, 'uncertain');
+  ui.runTimers();
+  assert.equal(sends(ui).length, 2);
+  ui.element('confirm-send').click();
+  assert.equal(sends(ui).length, 2);
+  ui.element('retry-send').click();
+  assert.equal(sends(ui)[2].text, 'two');
+  assert.equal(ui.element('text-input').value, 'new');
+});
+
+test('background ack and reload leave remaining queue paused and scoped', () => {
+  const { ui, submit, result } = queueFixture();
+  submit('one'); submit('two');
+  chooseRecipient(ui, 'bob');
+  result(0, 'sent');
+  assert.equal(sends(ui).length, 1);
+  chooseRecipient(ui, 'alice');
+  const restored = webview({ state: ui.state() });
+  manageRecipients(restored);
+  acknowledgeRecipient(restored, restored.outbound.find(m => m.command === 'selectRecipient'));
+  assert.equal(sends(restored).length, 0);
+  restored.element('retry-send').click();
+  assert.equal(sends(restored)[0].recipientId, 'alice');
+  assert.equal(sends(restored)[0].text, 'two');
+});
+
+test('image draft batches typing and preserves new text during upload', () => {
+  const { ui, result } = queueFixture();
+  pasteImage(ui);
+  writeDraft(ui, 'a'); writeDraft(ui, 'ab');
+  assert.equal(recipientDraft(ui, 'alice').text, '');
+  ui.runTimers();
+  assert.equal(recipientDraft(ui, 'alice').text, 'ab');
+  ui.element('send-btn').click();
+  assert.equal(ui.element('text-input').readOnly, false);
+  writeDraft(ui, 'abc');
+  result(0, 'sent');
+  assert.equal(recipientDraft(ui, 'alice').text, 'abc');
+  assert.equal(recipientDraft(ui, 'alice').image, null);
 });
